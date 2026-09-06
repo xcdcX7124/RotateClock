@@ -5,6 +5,7 @@
 #include "OLED.h"
 #include "wifista.h"
 #include "nvs_flash.h"
+#include "ntp.h"
 
 void app_main(void)
 {
@@ -12,8 +13,10 @@ void app_main(void)
     OLED_Init();
     led_init();
     WIFI_STA_Init();
+    NTP_Init();
     while (1)
     {
-        vTaskDelay(1);
+        NTP_Get_Time();
+        vTaskDelay(50);
     }
 }

@@ -1,9 +1,11 @@
 set(src_dirs
+            NTP
             WIFISTA
             OLED
             LED)
 
 set(include_dirs
+            NTP
             WIFISTA
             OLED
             LED)
