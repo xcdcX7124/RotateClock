@@ -1,7 +1,9 @@
 set(src_dirs
+            OLED
             LED)
 
 set(include_dirs
+            OLED
             LED)
 
 set(requires
