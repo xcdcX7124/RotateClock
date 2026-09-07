@@ -1,16 +1,22 @@
 set(src_dirs
+            WEATHER
             NTP
             WIFISTA
             OLED
             LED)
 
 set(include_dirs
+            WEATHER
             NTP
             WIFISTA
             OLED
             LED)
 
 set(requires
+            esp_http_client
+            mbedtls
+            zlib
+            json
             esp_wifi
             driver)
 
