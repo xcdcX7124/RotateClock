@@ -9,6 +9,7 @@
 #include "weather.h"
 
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
+weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 
 TaskHandle_t NTP_TimeSync_Handler;
@@ -68,16 +69,37 @@ void Task_Weather_GetInfo(void *pvParameters){
         else
         {
             weather_info_t *info = weather_get(&Weather_config);  //获取天气信息
+            weather_alert_info_t *alart_info = weather_get_alert(&Weather_config);
             if (info)
             {
                 weather_print_info(info); // 打印天气信息
                 weather_InfoStorage(info,&Weather_Storage);  //将数据转存到存储结构体里
 
-                OLED_ShowFloatNum(0,48,Weather_Storage.temp,2,1,OLED_8X16);
-                OLED_ShowFloatNum(40,48,Weather_Storage.feels_like,2,1,OLED_8X16);
+                // OLED_ShowFloatNum(0,48,Weather_Storage.temp,2,1,OLED_8X16);
+                // OLED_ShowFloatNum(40,48,Weather_Storage.feels_like,2,1,OLED_8X16);
 
-                weather_info_free(info);  //释放天气数据
-            }
+                weather_print_alert_info(alart_info);
+                weather_AlertStorage(alart_info,&Weather_Alert_Storage);
+                weather_alert_free(alart_info);
+
+                //天气预警读取可用下面的代码遍历输出
+                // for (uint8_t i = 0; i < Weather_Alert_Storage.count; i++)
+                // {
+                //     weather_alert_item_storage_t *item = &Weather_Alert_Storage.items[i];
+
+                //     printf("[%d/%d] 预警名称: %s | 级别: %s | 颜色: %s | 时间: %s\n",
+                //            i + 1,
+                //            Weather_Alert_Storage.count,
+                //            item->event_name, // 预警事件（如：暴雨预警）
+                //            item->severity,   // 级别（如：Minor / Severe）
+                //            item->color_code, // 颜色（如：Yellow / Red）
+                //            item->pub_time);  // 发布时间
+                //         OLED_ShowString(0,48,item->severity,OLED_8X16);
+                //     printf("    标题: %s\n", item->headline);
+                //     }
+
+                    weather_info_free(info); // 释放天气数据
+                }
             vTaskDelay(pdTICKS_TO_MS(1800000));  //延时30分钟
         }
     }

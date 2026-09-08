@@ -14,7 +14,7 @@ static const char *TAG = "WEATHER";
 #define SAFE_FREE(ptr) do { if (ptr) { free(ptr); ptr = NULL; } } while(0)
 
 // 内部使用的缓冲区
-static char weather_buffer[2048];
+static char weather_buffer[8196];
 static size_t weather_len = 0;
 
 // 用于存储 Content-Encoding 头部值
@@ -473,3 +473,341 @@ void weather_InfoStorage(const weather_info_t *InfoSource, weather_storage_t *St
 
     Storage->is_valid = true;
 }
+
+
+
+
+// HTTP 响应字节收集上下文
+typedef struct {
+    uint8_t *raw_buf;
+    size_t raw_len;
+    size_t capacity;
+} http_raw_ctx_t;
+
+// cJSON 安全提取字符串辅助函数（自动 strdup，解析失败返回 NULL）
+static inline char* json_get_string(cJSON *parent, const char *key) {
+    cJSON *item = cJSON_GetObjectItem(parent, key);
+    return (item && cJSON_IsString(item) && item->valuestring) ? strdup(item->valuestring) : NULL;
+}
+
+// 释放预警动态结构体
+void weather_alert_free(weather_alert_info_t *alert_info) {
+    if (!alert_info) return;
+
+    if (alert_info->items) {
+        for (int i = 0; i < alert_info->count; i++) {
+            SAFE_FREE(alert_info->items[i].id);
+            SAFE_FREE(alert_info->items[i].sender_name);
+            SAFE_FREE(alert_info->items[i].headline);
+            SAFE_FREE(alert_info->items[i].severity);
+            SAFE_FREE(alert_info->items[i].color_code);
+            SAFE_FREE(alert_info->items[i].pub_time);
+            SAFE_FREE(alert_info->items[i].event_type.name);
+            SAFE_FREE(alert_info->items[i].event_type.code);
+        }
+        free(alert_info->items);
+    }
+    if (alert_info->location_info) {
+        location_info_free(alert_info->location_info);
+    }
+    free(alert_info);
+}
+
+// 内部函数：通过 IP-API 自动获取设备经纬度和位置
+static location_info_t* get_current_location_with_coords(double *out_lat, double *out_lon) {
+    char *response = weather_http_request("http://ip-api.com/json/?lang=zh-CN");
+    if (!response) return NULL;
+
+    cJSON *root = cJSON_Parse(response);
+    free(response);
+    if (!root) return NULL;
+
+    location_info_t *loc_info = NULL;
+    cJSON *status = cJSON_GetObjectItem(root, "status");
+
+    if (status && cJSON_IsString(status) && strcmp(status->valuestring, "success") == 0) {
+        loc_info = calloc(1, sizeof(location_info_t));
+        if (loc_info) {
+            loc_info->province   = json_get_string(root, "regionName");
+            loc_info->city       = json_get_string(root, "city");
+            loc_info->isp        = json_get_string(root, "isp");
+            loc_info->ip_address = json_get_string(root, "query");
+        }
+
+        cJSON *lat = cJSON_GetObjectItem(root, "lat");
+        cJSON *lon = cJSON_GetObjectItem(root, "lon");
+        if (out_lat && lat && cJSON_IsNumber(lat)) *out_lat = lat->valuedouble;
+        if (out_lon && lon && cJSON_IsNumber(lon)) *out_lon = lon->valuedouble;
+    }
+
+    cJSON_Delete(root);
+    return loc_info;
+}
+
+// 内部函数：解析最新天气预警 API 返回的 JSON (去除 description/instruction 以节省内存)
+static weather_alert_info_t* parse_hefeng_alert_v1(const char *json) {
+    if (!json) return NULL;
+
+    cJSON *root = cJSON_Parse(json);
+    if (!root) {
+        ESP_LOGE(TAG, "JSON Parse Error!");
+        return NULL;
+    }
+
+    cJSON *metadata = cJSON_GetObjectItem(root, "metadata");
+    if (metadata) {
+        cJSON *zeroResult = cJSON_GetObjectItem(metadata, "zeroResult");
+        if (zeroResult && cJSON_IsTrue(zeroResult)) {
+            ESP_LOGI(TAG, "当前坐标无生效预警 (zeroResult: true)");
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+
+    cJSON *alerts = cJSON_GetObjectItem(root, "alerts");
+    if (!alerts || !cJSON_IsArray(alerts)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    int alert_count = cJSON_GetArraySize(alerts);
+    if (alert_count == 0) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    weather_alert_info_t *alert_info = calloc(1, sizeof(weather_alert_info_t));
+    if (!alert_info) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    alert_info->count = alert_count;
+    alert_info->items = calloc(alert_count, sizeof(weather_alert_item_t));
+
+    for (int i = 0; i < alert_count; i++) {
+        cJSON *item = cJSON_GetArrayItem(alerts, i);
+        if (!item) continue;
+
+        // 仅解析与存储基础核心信息
+        alert_info->items[i].id          = json_get_string(item, "id");
+        alert_info->items[i].sender_name = json_get_string(item, "senderName");
+        alert_info->items[i].headline    = json_get_string(item, "headline");
+        alert_info->items[i].severity    = json_get_string(item, "severity");
+        alert_info->items[i].pub_time    = json_get_string(item, "issuedTime");
+
+        // 解析事件类型 (eventType.name / eventType.code)
+        cJSON *eventType = cJSON_GetObjectItem(item, "eventType");
+        if (eventType) {
+            alert_info->items[i].event_type.name = json_get_string(eventType, "name");
+            alert_info->items[i].event_type.code = json_get_string(eventType, "code");
+        }
+
+        // 解析颜色代码 (color.code)
+        cJSON *color = cJSON_GetObjectItem(item, "color");
+        if (color) {
+            alert_info->items[i].color_code = json_get_string(color, "code");
+        }
+    }
+
+    cJSON_Delete(root);
+    return alert_info;
+}
+
+static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
+    http_raw_ctx_t *ctx = (http_raw_ctx_t *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_ON_DATA && ctx && ctx->raw_buf) {
+        if (ctx->raw_len + evt->data_len < ctx->capacity) {
+            memcpy(ctx->raw_buf + ctx->raw_len, evt->data, evt->data_len);
+            ctx->raw_len += evt->data_len;
+        }
+    }
+    return ESP_OK;
+}
+
+// 通用 Gzip 解压函数
+static char* decompress_gzip(const uint8_t *src, size_t src_len) {
+    if (!src || src_len < 18 || src[0] != 0x1f || src[1] != 0x8b) {
+        return NULL;
+    }
+
+    size_t dest_len = 8192;
+    char *dest = calloc(1, dest_len);
+    if (!dest) return NULL;
+
+    z_stream strm = {
+        .next_in   = (Bytef *)src,
+        .avail_in  = src_len,
+        .next_out  = (Bytef *)dest,
+        .avail_out = dest_len - 1
+    };
+
+    if (inflateInit2(&strm, 47) != Z_OK) {
+        free(dest);
+        return NULL;
+    }
+
+    int ret = inflate(&strm, Z_FINISH);
+    inflateEnd(&strm);
+
+    if (ret != Z_STREAM_END && ret != Z_OK) {
+        free(dest);
+        return NULL;
+    }
+
+    dest[strm.total_out] = '\0';
+    return dest;
+}
+
+// 自动通过 IP 定位并获取最新的天气预警信息
+weather_alert_info_t* weather_get_alert(weather_config_t *config) {
+    if (!config || !config->api_host || !config->api_key) {
+        ESP_LOGE(TAG, "API host or key is not configured");
+        return NULL;
+    }
+
+    double lat = 0.0, lon = 0.0;
+    location_info_t *loc_info = get_current_location_with_coords(&lat, &lon);
+    if (!loc_info) {
+        ESP_LOGE(TAG, "Failed to get location by IP");
+        return NULL;
+    }
+    char url[256];
+    snprintf(url, sizeof(url), "https://%s/weatheralert/v1/current/%.2f/%.2f?key=%s", 
+             config->api_host, lat, lon, config->api_key);
+
+    http_raw_ctx_t raw_ctx = {
+        .raw_buf  = calloc(1, 4096),
+        .capacity = 4096,
+        .raw_len  = 0
+    };
+
+    if (!raw_ctx.raw_buf) {
+        location_info_free(loc_info);
+        return NULL;
+    }
+
+    esp_http_client_config_t http_config = {
+        .url               = url,
+        .event_handler     = http_event_handler,
+        .user_data         = &raw_ctx,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms        = 10000,
+        .buffer_size       = 2048,
+        .buffer_size_tx    = 1024,
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&http_config);
+    if (!client) {
+        free(raw_ctx.raw_buf);
+        location_info_free(loc_info);
+        return NULL;
+    }
+
+    esp_err_t err = esp_http_client_perform(client);
+    char *json_string = NULL;
+
+    if (err == ESP_OK && esp_http_client_get_status_code(client) == 200) {
+        if (raw_ctx.raw_len > 2 && raw_ctx.raw_buf[0] == 0x1f && raw_ctx.raw_buf[1] == 0x8b) {
+            json_string = decompress_gzip(raw_ctx.raw_buf, raw_ctx.raw_len);
+        } else {
+            json_string = strndup((char *)raw_ctx.raw_buf, raw_ctx.raw_len);
+        }
+    }
+
+    esp_http_client_cleanup(client);
+    free(raw_ctx.raw_buf);
+
+    if (!json_string) {
+        location_info_free(loc_info);
+        return NULL;
+    }
+
+    weather_alert_info_t *alert_info = parse_hefeng_alert_v1(json_string);
+    free(json_string);
+
+    if (alert_info) {
+        alert_info->location_info = loc_info;
+    } else {
+        location_info_free(loc_info);
+    }
+
+    return alert_info;
+}
+
+// 终端打印预警信息函数
+void weather_print_alert_info(const weather_alert_info_t *alert_info) {
+    if (!alert_info) return;
+
+    printf("\n 🚨 WEATHER ALERT REPORT 🚨\n");
+    printf("========================================\n");
+
+    if (alert_info->location_info) {
+        printf("📍 位置: %s\n", alert_info->location_info->city ? alert_info->location_info->city : "未知");
+    }
+
+    if (alert_info->count == 0 || !alert_info->items) {
+        printf("│ ✅ 当前地区无生效中的官方预警 │\n\n");
+        return;
+    }
+
+    printf("⚠️ 当前区域生效预警数量: %d 条\n", alert_info->count);
+
+    for (int i = 0; i < alert_info->count; i++) {
+        weather_alert_item_t *item = &alert_info->items[i];
+        const char *color_icon = "⚪";
+        if (item->color_code) {
+            if (strcasecmp(item->color_code, "blue") == 0) color_icon = "🔵";
+            else if (strcasecmp(item->color_code, "yellow") == 0) color_icon = "🟡";
+            else if (strcasecmp(item->color_code, "orange") == 0) color_icon = "🟠";
+            else if (strcasecmp(item->color_code, "red") == 0) color_icon = "🔴";
+        }
+
+        printf("\n┌─ [预警项 #%d] %s %s ─────────────────┐\n", 
+               i + 1, color_icon, item->event_type.name ? item->event_type.name : "预警");
+        
+        if (item->headline)    printf("│ 📢 标题: %s\n", item->headline);
+        if (item->sender_name) printf("│ 🏛️ 发布: %s\n", item->sender_name);
+        if (item->pub_time)    printf("│ 🕒 时间: %s\n", item->pub_time);
+        if (item->severity)    printf("│ 📊 级别: %s (颜色: %s)\n", item->severity, item->color_code ? item->color_code : "N/A");
+        printf("└───────────────────────────────────────┘\n");
+    }
+    printf("\n");
+}
+
+// 精简转存函数（存储基础信息）
+void weather_AlertStorage(const weather_alert_info_t *InfoSource, weather_alert_storage_t *Storage) {
+    if (!Storage) return;
+
+    memset(Storage, 0, sizeof(weather_alert_storage_t));
+
+    if (!InfoSource || InfoSource->count == 0 || !InfoSource->items) {
+        Storage->is_valid = false;
+        return;
+    }
+
+    if (InfoSource->location_info && InfoSource->location_info->city) {
+        strlcpy(Storage->city, InfoSource->location_info->city, sizeof(Storage->city));
+    }
+
+    uint8_t copy_count = InfoSource->count > MAX_ALERT_STORAGE_COUNT ? MAX_ALERT_STORAGE_COUNT : InfoSource->count;
+    Storage->count = copy_count;
+
+    for (uint8_t i = 0; i < copy_count; i++) {
+        const weather_alert_item_t *src_item = &InfoSource->items[i];
+        weather_alert_item_storage_t *dest_item = &Storage->items[i];
+
+        if (src_item->id)              strlcpy(dest_item->id, src_item->id, sizeof(dest_item->id));
+        if (src_item->headline)        strlcpy(dest_item->headline, src_item->headline, sizeof(dest_item->headline));
+        if (src_item->event_type.name) strlcpy(dest_item->event_name, src_item->event_type.name, sizeof(dest_item->event_name));
+        if (src_item->severity)        strlcpy(dest_item->severity, src_item->severity, sizeof(dest_item->severity));
+        if (src_item->color_code)      strlcpy(dest_item->color_code, src_item->color_code, sizeof(dest_item->color_code));
+        if (src_item->pub_time)        strlcpy(dest_item->pub_time, src_item->pub_time, sizeof(dest_item->pub_time));
+    }
+
+    Storage->is_valid = true;
+}
+
+
+
+
