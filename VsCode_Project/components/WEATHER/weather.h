@@ -68,6 +68,7 @@ typedef struct {
 } weather_storage_t;  //定义天气信息存储结构体
 
 
+
 // 单条预警详细信息
 typedef struct {
     char *id;           // 预警ID
@@ -111,7 +112,26 @@ typedef struct {
     bool is_valid;                                              // 数据有效标识
 } weather_alert_storage_t;
 
+// 安全释放宏
+#ifndef SAFE_FREE
+#define SAFE_FREE(ptr) do { if (ptr) { free(ptr); (ptr) = NULL; } } while(0)
+#endif
 
+// 天气预报结构体（只存储第二天/明天的预报数据，完全独立于预警结构体）
+typedef struct {
+    bool is_valid;
+    char fx_date[16];        // 预报日期
+    char temp_max[8];        // 最高温度
+    char temp_min[8];        // 最低温度
+    char text_day[32];       // 白天天气现象
+    char text_night[32];     // 夜间天气现象
+    char precip[16];         // 降水量 (mm)
+    char pop[8];             // 降水概率 (%)
+    char sunrise[16];        // 日出时间
+    char sunset[16];         // 日落时间
+    char moonrise[16];       // 月升时间
+    char moonset[16];        // 月落时间
+} weather_daily_forecast_t;
 
 /*                    上面为原组件库外新创建的结构体                            */
 
@@ -153,16 +173,24 @@ void location_info_free(location_info_t *location_info);
  */
 void weather_info_free(weather_info_t *info);
 
-//转存收集到的天气信息到存储结构体中方便调用并节省数据
-void weather_InfoStorage(const weather_info_t *InfoSource, weather_storage_t *Storage);
 
+/*                    下面为原组件库外新创建的函数声明                            */
 
 void weather_alert_free(weather_alert_info_t *alert_info);
+
 weather_alert_info_t* weather_get_alert(weather_config_t *config);
 void weather_print_alert_info(const weather_alert_info_t *alert_info);
+
+//转存收集到的天气信息到存储结构体中方便调用并节省数据
+void weather_InfoStorage(const weather_info_t *InfoSource, weather_storage_t *Storage);
 void weather_AlertStorage(const weather_alert_info_t *InfoSource, weather_alert_storage_t *Storage);
 
+weather_alert_info_t* weather_get_alert(weather_config_t *config);
+weather_alert_info_t* weather_get_alert_and_forecast(weather_config_t *config, weather_daily_forecast_t *out_forecast);
+void weather_print_forecast_info(const weather_daily_forecast_t *forecast);
 
+
+/*                    上面为原组件库外新创建的函数声明                            */
 
 #ifdef __cplusplus
 }

@@ -490,6 +490,16 @@ static inline char* json_get_string(cJSON *parent, const char *key) {
     return (item && cJSON_IsString(item) && item->valuestring) ? strdup(item->valuestring) : NULL;
 }
 
+// cJSON 安全复制字符串到固定大小缓冲区
+static inline void json_get_string_to_buf(cJSON *parent, const char *key, char *buf, size_t buf_size) {
+    if (!buf || buf_size == 0) return;
+    buf[0] = '\0';
+    cJSON *item = cJSON_GetObjectItem(parent, key);
+    if (item && cJSON_IsString(item) && item->valuestring) {
+        strlcpy(buf, item->valuestring, buf_size);
+    }
+}
+
 // 释放预警动态结构体
 void weather_alert_free(weather_alert_info_t *alert_info) {
     if (!alert_info) return;
@@ -544,13 +554,13 @@ static location_info_t* get_current_location_with_coords(double *out_lat, double
     return loc_info;
 }
 
-// 内部函数：解析最新天气预警 API 返回的 JSON (去除 description/instruction 以节省内存)
+// 内部函数：解析预警 JSON (V1 API)
 static weather_alert_info_t* parse_hefeng_alert_v1(const char *json) {
     if (!json) return NULL;
 
     cJSON *root = cJSON_Parse(json);
     if (!root) {
-        ESP_LOGE(TAG, "JSON Parse Error!");
+        ESP_LOGE(TAG, "Alert JSON Parse Error!");
         return NULL;
     }
 
@@ -589,21 +599,18 @@ static weather_alert_info_t* parse_hefeng_alert_v1(const char *json) {
         cJSON *item = cJSON_GetArrayItem(alerts, i);
         if (!item) continue;
 
-        // 仅解析与存储基础核心信息
         alert_info->items[i].id          = json_get_string(item, "id");
         alert_info->items[i].sender_name = json_get_string(item, "senderName");
         alert_info->items[i].headline    = json_get_string(item, "headline");
         alert_info->items[i].severity    = json_get_string(item, "severity");
         alert_info->items[i].pub_time    = json_get_string(item, "issuedTime");
 
-        // 解析事件类型 (eventType.name / eventType.code)
         cJSON *eventType = cJSON_GetObjectItem(item, "eventType");
         if (eventType) {
             alert_info->items[i].event_type.name = json_get_string(eventType, "name");
             alert_info->items[i].event_type.code = json_get_string(eventType, "code");
         }
 
-        // 解析颜色代码 (color.code)
         cJSON *color = cJSON_GetObjectItem(item, "color");
         if (color) {
             alert_info->items[i].color_code = json_get_string(color, "code");
@@ -612,6 +619,57 @@ static weather_alert_info_t* parse_hefeng_alert_v1(const char *json) {
 
     cJSON_Delete(root);
     return alert_info;
+}
+
+// 内部函数：解析天气预报 JSON (获取第二天/明天数据)
+static bool parse_hefeng_forecast_v1(const char *json, weather_daily_forecast_t *out_forecast) {
+    if (!json || !out_forecast) return false;
+
+    memset(out_forecast, 0, sizeof(weather_daily_forecast_t));
+
+    cJSON *root = cJSON_Parse(json);
+    if (!root) {
+        ESP_LOGE(TAG, "Forecast JSON Parse Error!");
+        return false;
+    }
+
+    cJSON *code = cJSON_GetObjectItem(root, "code");
+    if (code && cJSON_IsString(code) && strcmp(code->valuestring, "200") != 0) {
+        ESP_LOGE(TAG, "Forecast API Error code: %s", code->valuestring);
+        cJSON_Delete(root);
+        return false;
+    }
+
+    cJSON *daily = cJSON_GetObjectItem(root, "daily");
+    if (!daily || !cJSON_IsArray(daily) || cJSON_GetArraySize(daily) < 2) {
+        ESP_LOGE(TAG, "Forecast daily array invalid or less than 2 days");
+        cJSON_Delete(root);
+        return false;
+    }
+
+    // 获取第二天 (索引 1) 的天气预报数据
+    cJSON *tomorrow = cJSON_GetArrayItem(daily, 1);
+    if (!tomorrow) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    json_get_string_to_buf(tomorrow, "fxDate",    out_forecast->fx_date,    sizeof(out_forecast->fx_date));
+    json_get_string_to_buf(tomorrow, "tempMax",   out_forecast->temp_max,   sizeof(out_forecast->temp_max));
+    json_get_string_to_buf(tomorrow, "tempMin",   out_forecast->temp_min,   sizeof(out_forecast->temp_min));
+    json_get_string_to_buf(tomorrow, "textDay",   out_forecast->text_day,   sizeof(out_forecast->text_day));
+    json_get_string_to_buf(tomorrow, "textNight", out_forecast->text_night, sizeof(out_forecast->text_night));
+    json_get_string_to_buf(tomorrow, "precip",    out_forecast->precip,     sizeof(out_forecast->precip));
+    json_get_string_to_buf(tomorrow, "pop",       out_forecast->pop,        sizeof(out_forecast->pop));
+    json_get_string_to_buf(tomorrow, "sunrise",   out_forecast->sunrise,    sizeof(out_forecast->sunrise));
+    json_get_string_to_buf(tomorrow, "sunset",    out_forecast->sunset,     sizeof(out_forecast->sunset));
+    json_get_string_to_buf(tomorrow, "moonrise",  out_forecast->moonrise,   sizeof(out_forecast->moonrise));
+    json_get_string_to_buf(tomorrow, "moonset",   out_forecast->moonset,    sizeof(out_forecast->moonset));
+
+    out_forecast->is_valid = true;
+
+    cJSON_Delete(root);
+    return true;
 }
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
@@ -659,33 +717,15 @@ static char* decompress_gzip(const uint8_t *src, size_t src_len) {
     return dest;
 }
 
-// 自动通过 IP 定位并获取最新的天气预警信息
-weather_alert_info_t* weather_get_alert(weather_config_t *config) {
-    if (!config || !config->api_host || !config->api_key) {
-        ESP_LOGE(TAG, "API host or key is not configured");
-        return NULL;
-    }
-
-    double lat = 0.0, lon = 0.0;
-    location_info_t *loc_info = get_current_location_with_coords(&lat, &lon);
-    if (!loc_info) {
-        ESP_LOGE(TAG, "Failed to get location by IP");
-        return NULL;
-    }
-    char url[256];
-    snprintf(url, sizeof(url), "https://%s/weatheralert/v1/current/%.2f/%.2f?key=%s", 
-             config->api_host, lat, lon, config->api_key);
-
+// 内部封装：发送 HTTP 请求获取 JSON 解压文本
+static char* fetch_json_from_url(const char *url) {
     http_raw_ctx_t raw_ctx = {
         .raw_buf  = calloc(1, 4096),
         .capacity = 4096,
         .raw_len  = 0
     };
 
-    if (!raw_ctx.raw_buf) {
-        location_info_free(loc_info);
-        return NULL;
-    }
+    if (!raw_ctx.raw_buf) return NULL;
 
     esp_http_client_config_t http_config = {
         .url               = url,
@@ -700,7 +740,6 @@ weather_alert_info_t* weather_get_alert(weather_config_t *config) {
     esp_http_client_handle_t client = esp_http_client_init(&http_config);
     if (!client) {
         free(raw_ctx.raw_buf);
-        location_info_free(loc_info);
         return NULL;
     }
 
@@ -717,14 +756,37 @@ weather_alert_info_t* weather_get_alert(weather_config_t *config) {
 
     esp_http_client_cleanup(client);
     free(raw_ctx.raw_buf);
+    return json_string;
+}
 
-    if (!json_string) {
-        location_info_free(loc_info);
+
+
+// 同步获取天气预警和第二天天气预报
+weather_alert_info_t* weather_get_alert_and_forecast(weather_config_t *config, weather_daily_forecast_t *out_forecast) {
+    if (!config || !config->api_host || !config->api_key) {
+        ESP_LOGE(TAG, "API host or key is not configured");
         return NULL;
     }
 
-    weather_alert_info_t *alert_info = parse_hefeng_alert_v1(json_string);
-    free(json_string);
+    double lat = 0.0, lon = 0.0;
+    location_info_t *loc_info = get_current_location_with_coords(&lat, &lon);
+    if (!loc_info) {
+        ESP_LOGE(TAG, "Failed to get location by IP");
+        return NULL;
+    }
+
+    char url[256];
+
+    // 1. 获取预警信息
+    snprintf(url, sizeof(url), "https://%s/weatheralert/v1/current/%.2f/%.2f?key=%s", 
+             config->api_host, lat, lon, config->api_key);
+    char *alert_json = fetch_json_from_url(url);
+
+    weather_alert_info_t *alert_info = NULL;
+    if (alert_json) {
+        alert_info = parse_hefeng_alert_v1(alert_json);
+        free(alert_json);
+    }
 
     if (alert_info) {
         alert_info->location_info = loc_info;
@@ -732,7 +794,42 @@ weather_alert_info_t* weather_get_alert(weather_config_t *config) {
         location_info_free(loc_info);
     }
 
+    // 2. 如果传入了 out_forecast 结构体指针，则获取天气预报 (V1 API 格式: location=lon,lat)
+    if (out_forecast) {
+        snprintf(url, sizeof(url), "https://%s/v7/weather/3d?location=%.2f,%.2f&key=%s", 
+                 config->api_host, lon, lat, config->api_key);
+        char *forecast_json = fetch_json_from_url(url);
+        if (forecast_json) {
+            parse_hefeng_forecast_v1(forecast_json, out_forecast);
+            free(forecast_json);
+        } else {
+            out_forecast->is_valid = false;
+        }
+    }
+
     return alert_info;
+}
+
+// 自动通过 IP 定位并获取最新的天气预警信息（保持签名不变）
+weather_alert_info_t* weather_get_alert(weather_config_t *config) {
+    return weather_get_alert_and_forecast(config, NULL);
+}
+
+// 打印预报信息辅助函数
+void weather_print_forecast_info(const weather_daily_forecast_t *forecast) {
+    if (!forecast || !forecast->is_valid) {
+        printf("❌ 天气预报数据无效\n");
+        return;
+    }
+
+    printf("\n 📅 明日天气预报 [%s] 📅\n", forecast->fx_date);
+    printf("========================================\n");
+    printf("🌡️  最高/最低气温: %s°C / %s°C\n", forecast->temp_max, forecast->temp_min);
+    printf("🌤️  天气现象: 白天 [%s] / 夜间 [%s]\n", forecast->text_day, forecast->text_night);
+    printf("🌧️  降水量: %s mm (降水概率: %s%%)\n", forecast->precip, forecast->pop);
+    printf("🌅  日出/日落: %s / %s\n", forecast->sunrise, forecast->sunset);
+    printf("🌙  月升/月落: %s / %s\n", forecast->moonrise, forecast->moonset);
+    printf("========================================\n\n");
 }
 
 // 终端打印预警信息函数

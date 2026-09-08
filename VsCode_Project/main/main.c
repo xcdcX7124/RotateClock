@@ -69,7 +69,9 @@ void Task_Weather_GetInfo(void *pvParameters){
         else
         {
             weather_info_t *info = weather_get(&Weather_config);  //获取天气信息
-            weather_alert_info_t *alart_info = weather_get_alert(&Weather_config);
+            weather_daily_forecast_t forecast_info ={0};
+            weather_alert_info_t *alart_info = weather_get_alert_and_forecast(&Weather_config,&forecast_info);
+            
             if (info)
             {
                 weather_print_info(info); // 打印天气信息
@@ -80,6 +82,9 @@ void Task_Weather_GetInfo(void *pvParameters){
 
                 weather_print_alert_info(alart_info);
                 weather_AlertStorage(alart_info,&Weather_Alert_Storage);
+
+                weather_print_forecast_info(&forecast_info);
+
                 weather_alert_free(alart_info);
 
                 //天气预警读取可用下面的代码遍历输出
