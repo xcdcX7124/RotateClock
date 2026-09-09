@@ -72,7 +72,7 @@ static char* decompress_gzip_data(const char *compressed_data, int compressed_le
     strm.next_in = (Bytef *)compressed_data;
 
     // 分配一个足够大的缓冲区来存储解压后的数据
-    char *uncompressed_data = malloc(compressed_len * 2); // 假设解压后数据不会超过两倍
+    char *uncompressed_data = malloc(compressed_len * 3 + 1); // 假设解压后数据不会超过三倍
     if (uncompressed_data == NULL) {
         ESP_LOGE(TAG, "Failed to allocate memory for uncompressed data");
         return NULL;
@@ -309,6 +309,8 @@ weather_info_t* weather_get(weather_config_t *config) {
 
             snprintf(url, sizeof(url), "https://%s/v7/weather/now?location=%s&key=%s",
                     config->api_host, location_id, config->api_key);
+            printf("Realtime URL:https://%s/v7/weather/now?location=%s&key=%s\n",
+                    config->api_host, location_id, config->api_key);  //终端打印正在尝试访问的API
             response = weather_http_request(url);
             if (response) {
                 weather_info = parse_hefeng(response);
@@ -780,8 +782,11 @@ weather_alert_info_t* weather_get_alert_and_forecast(weather_config_t *config, w
     // 1. 获取预警信息
     snprintf(url, sizeof(url), "https://%s/weatheralert/v1/current/%.2f/%.2f?key=%s", 
              config->api_host, lat, lon, config->api_key);
-    char *alert_json = fetch_json_from_url(url);
+    printf("alertURL:https://%s/weatheralert/v1/current/%.2f/%.2f?key=%s\n", //串口打印正在尝试访问的API
+             config->api_host, lat, lon, config->api_key);
 
+    char *alert_json = fetch_json_from_url(url);
+    
     weather_alert_info_t *alert_info = NULL;
     if (alert_json) {
         alert_info = parse_hefeng_alert_v1(alert_json);
@@ -798,6 +803,9 @@ weather_alert_info_t* weather_get_alert_and_forecast(weather_config_t *config, w
     if (out_forecast) {
         snprintf(url, sizeof(url), "https://%s/v7/weather/3d?location=%.2f,%.2f&key=%s", 
                  config->api_host, lon, lat, config->api_key);
+        printf("forecastURL:https://%s/v7/weather/3d?location=%.2f,%.2f&key=%s\n", //串口打印正在尝试访问的API
+                 config->api_host, lon, lat, config->api_key);
+
         char *forecast_json = fetch_json_from_url(url);
         if (forecast_json) {
             parse_hefeng_forecast_v1(forecast_json, out_forecast);
