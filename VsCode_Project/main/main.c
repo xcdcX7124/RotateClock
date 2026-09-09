@@ -31,8 +31,8 @@ void app_main(void)
     OLED_Init();
     led_init();
     WIFI_STA_Init();
-    xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
-    xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
+    // xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
+    // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
     while (1)
     {
         vTaskDelay(10);
@@ -76,9 +76,6 @@ void Task_Weather_GetInfo(void *pvParameters){
             {
                 weather_print_info(info); // 打印天气信息
                 weather_InfoStorage(info,&Weather_Storage);  //将数据转存到存储结构体里
-
-                // OLED_ShowFloatNum(0,48,Weather_Storage.temp,2,1,OLED_8X16);
-                // OLED_ShowFloatNum(40,48,Weather_Storage.feels_like,2,1,OLED_8X16);
 
                 weather_print_alert_info(alart_info);
                 weather_AlertStorage(alart_info,&Weather_Alert_Storage);
