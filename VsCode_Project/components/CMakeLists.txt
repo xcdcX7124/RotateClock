@@ -1,16 +1,18 @@
 set(src_dirs
+            DISPLAY
+            SPI
             WEATHER
             NTP
             WIFISTA
-            OLED
-            LED)
+            OLED)
 
 set(include_dirs
+            DISPLAY
+            SPI
             WEATHER
             NTP
             WIFISTA
-            OLED
-            LED)
+            OLED)
 
 set(requires
             esp_http_client

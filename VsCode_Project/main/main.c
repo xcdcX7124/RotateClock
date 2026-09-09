@@ -1,12 +1,12 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "led.h"
-#include "OLED.h"
+// #include "OLED.h"
 #include "wifista.h"
 #include "nvs_flash.h"
 #include "ntp.h"
 #include "weather.h"
+#include "display.h"
 
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
 weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
@@ -27,10 +27,10 @@ void Task_Weather_GetInfo(void *pvParameters);
 
 void app_main(void)
 {
-    nvs_flash_init();
-    OLED_Init();
-    led_init();
-    WIFI_STA_Init();
+    Display_Init();
+    // nvs_flash_init();
+    // OLED_Init();
+    // WIFI_STA_Init();
     // xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
     // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
     while (1)
