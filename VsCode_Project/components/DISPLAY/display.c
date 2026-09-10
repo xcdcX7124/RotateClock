@@ -8,12 +8,12 @@
 
 void Display_write_cmd(uint8_t cmd){
     DISPLAY_DC(0);
-    SPI_Write_Data(&cmd,1);
+    SPI_Display_Write_Data(&cmd,1);
 }
 
 void Display_write_data(uint8_t data){
     DISPLAY_DC(1);
-    SPI_Write_Data(&data,1);
+    SPI_Display_Write_Data(&data,1);
 }
 
 void Display_write_RGB(uint16_t data){
@@ -21,12 +21,12 @@ void Display_write_RGB(uint16_t data){
     databuf[0] = data>> 8;
     databuf[1] = data & 0xFF;
     DISPLAY_DC(1);
-    SPI_Write_Data(databuf,2);
+    SPI_Display_Write_Data(databuf,2);
 }
 
 void Display_write_tons_data(uint8_t *data,uint16_t length){
     DISPLAY_DC(1);
-    SPI_Write_Data(data,length);
+    SPI_Display_Write_Data(data,length);
 }
 
 void Display_hard_reset(void){
@@ -88,7 +88,7 @@ void LCD_Clear(uint16_t color)
     t.tx_buffer = line_buf;
 
     for (int y = 0; y < 320; y++) {
-        spi_device_polling_transmit(SPI2_handler, &t);
+        spi_device_polling_transmit(Display_handler, &t);
     }
 
     free(line_buf); // 释放内存

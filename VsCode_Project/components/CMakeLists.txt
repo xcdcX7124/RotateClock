@@ -1,4 +1,5 @@
 set(src_dirs
+            TOUCH
             DISPLAY
             SPI
             WEATHER
@@ -7,6 +8,7 @@ set(src_dirs
             OLED)
 
 set(include_dirs
+            TOUCH
             DISPLAY
             SPI
             WEATHER

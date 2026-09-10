@@ -7,9 +7,11 @@
 #include "ntp.h"
 #include "weather.h"
 #include "display.h"
+#include "touch.h"
 
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
 weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
+Touch_Data_t Touch_data={0};
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 
 TaskHandle_t NTP_TimeSync_Handler;
@@ -35,6 +37,7 @@ void app_main(void)
     // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
     while (1)
     {
+        if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
         vTaskDelay(10);
     }
     
