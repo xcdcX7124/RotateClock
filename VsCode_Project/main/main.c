@@ -9,9 +9,15 @@
 #include "display.h"
 #include "touch.h"
 
+#include "lvgl.h"
+#include "lv_port_disp.h"
+#include "lv_port_indev.h"
+#include "lv_tick.h"
+
+
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
 weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
-Touch_Data_t Touch_data={0};
+// Touch_Data_t Touch_data={0};
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 
 TaskHandle_t NTP_TimeSync_Handler;
@@ -29,7 +35,17 @@ void Task_Weather_GetInfo(void *pvParameters);
 
 void app_main(void)
 {
-    Display_Init();
+ 
+    lv_init();              /* 初始化LVGL图形库 */
+    lvgl_tick_timer_init();  // 初始化 LVGL 时基
+    lv_port_disp_init();    /* lvgl显示接口初始化,放在lv_init()的后面 */
+    lv_port_indev_init();   /* lvgl输入接口初始化,放在lv_init()的后面 */
+ 
+    /*在屏幕中间创建一个120*50大小的按钮*/
+    lv_obj_t* switch_obj = lv_switch_create(lv_scr_act());
+    lv_obj_set_size(switch_obj, 120, 50);
+    lv_obj_align(switch_obj, LV_ALIGN_CENTER, 0, 0);
+
     // nvs_flash_init();
     // OLED_Init();
     // WIFI_STA_Init();
@@ -37,7 +53,8 @@ void app_main(void)
     // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
     while (1)
     {
-        if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
+        // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
+        lv_task_handler();  // LVGL 任务管理
         vTaskDelay(10);
     }
     

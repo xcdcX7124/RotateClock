@@ -1,2 +1,9 @@
-idf_component_register(SRCS "main.c"
-                    INCLUDE_DIRS ".")
+idf_component_register(
+    SRCS 
+        "main.c"
+        "lv_port/lv_port_disp.c"
+        "lv_port/lv_port_indev.c"
+    INCLUDE_DIRS 
+        "." 
+        "lv_port"
+)

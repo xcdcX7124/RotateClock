@@ -46,7 +46,7 @@ void Display_Backlight_off(void){
     vTaskDelay(pdMS_TO_TICKS(10));
 }
 
-void Address_set(uint16_t x1,uint16_t y1,uint16_t x2,uint16_t y2)
+void Address_set(int16_t x1,int16_t y1,int16_t x2,int16_t y2)
 {
         Display_write_cmd(0x2a);
 	Display_write_data(x1>>8);
@@ -256,9 +256,34 @@ void Display_Init(void){
     Display_write_cmd(0x29);    //Display on 
 
     Display_write_cmd(0x2c); 
-
-    LCD_Clear(0X1F);
 }
 
+/**
+ * @brief 专门供 LVGL 刷屏调用的批量数据发送函数
+ * @param data 颜色缓冲区指针 (RGB565)
+ * @param byte_len 传输的总字节数 (像素数 * 2)
+ */
+void Display_write_pixels(const uint8_t *data, uint32_t byte_len)
+{
+    if (byte_len == 0 || data == NULL) return;
 
+    // 1. 拉高 DC 引脚，代表接下来发送的是数据 (Data)
+    DISPLAY_DC(1);
+
+    // 2. 如果你的 SPI_Display_Write_Data 单次传输有最大长度限制 (如 4092 字节)，
+    //    这里采用分包发送，确保大区域刷屏不会崩掉
+    const uint32_t max_chunk_size = 4092; // ESP32 SPI 默认单次最大 DMA 传输大小
+    uint32_t remaining = byte_len;
+    const uint8_t *ptr = data;
+
+    while (remaining > 0) {
+        uint32_t send_bytes = (remaining > max_chunk_size) ? max_chunk_size : remaining;
+        
+        // 调用你底层的 SPI 发送函数
+        SPI_Display_Write_Data((uint8_t *)ptr, send_bytes);
+
+        ptr += send_bytes;
+        remaining -= send_bytes;
+    }
+}
 

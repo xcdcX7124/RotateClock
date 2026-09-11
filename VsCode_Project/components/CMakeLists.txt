@@ -1,29 +1,48 @@
-set(src_dirs
-            TOUCH
-            DISPLAY
-            SPI
-            WEATHER
-            NTP
-            WIFISTA
-            OLED)
+# 1. 显式、强行递归搜寻 lvgl 目录下的所有 .c 文件（确保一个不漏）
+file(GLOB_RECURSE LVGL_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/lvgl/*.c")
 
+# 2. 显式递归搜寻组件目录下所有子目录（LV_TICK, TOUCH, DISPLAY 等）的所有 .c 文件
+file(GLOB_RECURSE OTHER_SRCS 
+    "${CMAKE_CURRENT_SOURCE_DIR}/LV_TICK/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/TOUCH/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/DISPLAY/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SPI/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/WEATHER/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/NTP/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/WIFISTA/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/OLED/*.c"
+)
+
+# 3. 将 LVGL 源码与所有子模块源码强行合并为一个完整列表
+set(ALL_SRCS ${LVGL_SRCS} ${OTHER_SRCS})
+
+# 4. 包含头文件目录
 set(include_dirs
-            TOUCH
-            DISPLAY
-            SPI
-            WEATHER
-            NTP
-            WIFISTA
-            OLED)
+    LV_TICK
+    lvgl
+    lvgl/src
+    TOUCH
+    DISPLAY
+    SPI
+    WEATHER
+    NTP
+    WIFISTA
+    OLED)
 
 set(requires
-            esp_http_client
-            mbedtls
-            zlib
-            json
-            esp_wifi
-            driver)
+    esp_timer
+    esp_http_client
+    mbedtls
+    zlib
+    json
+    esp_wifi
+    driver)
 
-idf_component_register(SRC_DIRS ${src_dirs} INCLUDE_DIRS ${include_dirs} REQUIRES ${requires})
+# 5. 注册组件：强行把所有合并后的 .c 文件传给 SRCS
+idf_component_register(
+    SRCS ${ALL_SRCS}
+    INCLUDE_DIRS ${include_dirs}
+    REQUIRES ${requires}
+)
 
-component_compile_options(-ffast-math -O3 -Wno-error=format=-Wno-format)
+component_compile_options(-ffast-math -O3 -Wno-error=format -Wno-format)
