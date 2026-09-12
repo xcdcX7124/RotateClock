@@ -270,20 +270,10 @@ void Display_write_pixels(const uint8_t *data, uint32_t byte_len)
     // 1. 拉高 DC 引脚，代表接下来发送的是数据 (Data)
     DISPLAY_DC(1);
 
-    // 2. 如果你的 SPI_Display_Write_Data 单次传输有最大长度限制 (如 4092 字节)，
-    //    这里采用分包发送，确保大区域刷屏不会崩掉
-    const uint32_t max_chunk_size = 4092; // ESP32 SPI 默认单次最大 DMA 传输大小
-    uint32_t remaining = byte_len;
-    const uint8_t *ptr = data;
-
-    while (remaining > 0) {
-        uint32_t send_bytes = (remaining > max_chunk_size) ? max_chunk_size : remaining;
-        
-        // 调用你底层的 SPI 发送函数
-        SPI_Display_Write_Data((uint8_t *)ptr, send_bytes);
-
-        ptr += send_bytes;
-        remaining -= send_bytes;
-    }
+    // 2. ESP32-S3 的 SPI 驱动 (GDMA 链表) 支持大块单次传输，
+    //    SPI 总线初始化时 max_transfer_sz 已配置为 240*320*2 (整帧大小)，
+    //    因此这里无需像 ESP32 经典款那样按 4092 字节分包发送，
+    //    一次完整发送可显著减少 SPI 事务次数与协议开销。
+    SPI_Display_Write_Data((uint8_t *)data, byte_len);
 }
 

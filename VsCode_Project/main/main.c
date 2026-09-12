@@ -55,7 +55,7 @@ void app_main(void)
     {
         // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
         lv_task_handler();  // LVGL 任务管理
-        vTaskDelay(10);
+        vTaskDelay(2);    //主循环 2ms 调用一次 lv_task_handler,配合16ms刷新周期(约60FPS)
     }
     
 }

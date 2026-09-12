@@ -36,7 +36,7 @@ void SPI_Init(void){
 
     spi_device_interface_config_t spi_touch_cfg ={
         .clock_source=SPI_CLK_SRC_DEFAULT,
-        .clock_speed_hz=1000000,
+        .clock_speed_hz=2000000,
         .mode=0,
         .queue_size=1,
         .spics_io_num=GPIO_NUM_38,
