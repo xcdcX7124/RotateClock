@@ -11,6 +11,7 @@ file(GLOB_RECURSE OTHER_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/NTP/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/WIFISTA/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/OLED/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/TEMP_SENSOR/*.c"
 )
 
 # 3. 将 LVGL 源码与所有子模块源码强行合并为一个完整列表
@@ -18,6 +19,7 @@ set(ALL_SRCS ${LVGL_SRCS} ${OTHER_SRCS})
 
 # 4. 包含头文件目录
 set(include_dirs
+    TEMP_SENSOR
     LV_TICK
     lvgl
     lvgl/src

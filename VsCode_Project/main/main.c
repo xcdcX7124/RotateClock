@@ -8,6 +8,7 @@
 #include "weather.h"
 #include "display.h"
 #include "touch.h"
+#include "temp_sensor.h"
 
 #include "lvgl.h"
 #include "lv_port_disp.h"
@@ -49,13 +50,26 @@ void app_main(void)
     // nvs_flash_init();
     // OLED_Init();
     // WIFI_STA_Init();
+    temp_sensor_init();
     // xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
     // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
+    uint8_t i=0;
     while (1)
     {
         // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
         lv_task_handler();  // LVGL 任务管理
         vTaskDelay(2);    //主循环 2ms 调用一次 lv_task_handler,配合16ms刷新周期(约60FPS)
+
+        
+        if(i<=25){
+            i++;
+        }
+        else{
+            i=0;
+            temp_sensor_store();
+            printf("Temp:%f,Hum:%f,QNH:%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity,Temp_Sensor_Data.pressure);
+        } 
+
     }
     
 }
