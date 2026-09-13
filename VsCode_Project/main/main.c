@@ -9,6 +9,7 @@
 #include "display.h"
 #include "touch.h"
 #include "temp_sensor.h"
+#include "tilt_switch.h"
 
 #include "lvgl.h"
 #include "lv_port_disp.h"
@@ -18,11 +19,11 @@
 
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
 weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
-// Touch_Data_t Touch_data={0};
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 
 TaskHandle_t NTP_TimeSync_Handler;
 TaskHandle_t Weather_GetInfo_Handler;
+TaskHandle_t TempSensor_GetData_Handler;
 
 weather_config_t Weather_config = {
         .api_key = "d0c616d3efbc44ac9b5c9b45a22058b2",  //配置和风天气的API KEY
@@ -33,6 +34,7 @@ weather_config_t Weather_config = {
 
 void Task_NTP_TimeSync(void *pvParameters);
 void Task_Weather_GetInfo(void *pvParameters);
+void Task_Tilt_Test(void *pvParameters);
 
 void app_main(void)
 {
@@ -47,28 +49,22 @@ void app_main(void)
     lv_obj_set_size(switch_obj, 120, 50);
     lv_obj_align(switch_obj, LV_ALIGN_CENTER, 0, 0);
 
+    /* ===== 临时: 倾倒开关状态机测试任务, 终端打印当前模式, 接LVGL后可删除 ===== */
+    xTaskCreate((TaskFunction_t)Task_Tilt_Test, "Task_Tilt_Test", 3072, NULL, 3, NULL);
+    /* ======================================================================== */
+
     // nvs_flash_init();
     // OLED_Init();
     // WIFI_STA_Init();
-    temp_sensor_init();
+    // temp_sensor_init();
     // xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
     // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
-    uint8_t i=0;
+    // xTaskCreate((TaskFunction_t)TempSensor_GetData,"TempSensor_GetData",3072,NULL,2,&TempSensor_GetData_Handler);
     while (1)
     {
         // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
         lv_task_handler();  // LVGL 任务管理
         vTaskDelay(2);    //主循环 2ms 调用一次 lv_task_handler,配合16ms刷新周期(约60FPS)
-
-        
-        if(i<=25){
-            i++;
-        }
-        else{
-            i=0;
-            temp_sensor_store();
-            printf("Temp:%f,Hum:%f,QNH:%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity,Temp_Sensor_Data.pressure);
-        } 
 
     }
     
@@ -141,4 +137,34 @@ void Task_Weather_GetInfo(void *pvParameters){
     }
 
 
+}
+
+void TempSensor_GetData(void *pvParameters){
+    uint8_t i=0;
+    while (1){
+        
+        if(i<=25){
+            i++;
+        }
+        else{
+            i=0;
+            temp_sensor_store();
+            printf("Temp:%f,Hum:%f,QNH:%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity,Temp_Sensor_Data.pressure);
+        } 
+    }
+}
+
+/* ===== 临时: 倾倒开关状态机测试任务, 演示 LVGL 预留接口, 接LVGL后可删除 ===== */
+void Task_Tilt_Test(void *pvParameters){
+    TILT_GPIO_Init();              // 初始化 4 个 GPIO
+    printf("[TILT] task started, rotate cube to test\n");
+    while(1){
+        TILT_Update();             // 驱动状态机 (扫描+消抖+方向检测)
+        if (TILT_StateChanged()) { // ==== LVGL 预留接口调用示范 ====
+            printf("[UI ] page=%u raw=0x%02X dir=%-4s count=%u\n",
+                   (unsigned)TILT_GetMode(), (unsigned)TILT_ReadRaw(),
+                   TILT_DirName(TILT_GetDir()), (unsigned)TILT_GetChangeCount());
+        }
+        vTaskDelay(pdMS_TO_TICKS(TILT_POLL_MS));  // 20ms 轮询, 与消抖参数保持一致
+    }
 }
