@@ -96,6 +96,21 @@ void LCD_Clear(uint16_t color)
 
 
 
+/* MADCTL 0x36 旋转表 (均含 BGR=1, 对齐 ILI9341 标准旋转值, 参考 Adafruit_ILI9341):
+ *   0: 竖屏 0°   0x48 (MX|BGR)
+ *   1: 横屏 90°  0x28 (MV|BGR)          <- 注意: 不要保留竖屏的 MX 位, 否则横屏会镜像!
+ *   2: 竖屏 180° 0x88 (MY|BGR)
+ *   3: 横屏 270° 0xE8 (MX|MY|MV|BGR)
+ */
+static const uint8_t s_madctl_tbl[4] = {0x48, 0x28, 0x88, 0xE8};
+
+void DISPLAY_Set_Rotation(display_rotation_t rot)
+{
+    if (rot > DISPLAY_ROT_270) rot = DISPLAY_ROT_0;
+    Display_write_cmd(0x36);
+    Display_write_data(s_madctl_tbl[rot]);
+}
+
 void Display_Init(void){
     SPI_Init();
 
@@ -276,4 +291,6 @@ void Display_write_pixels(const uint8_t *data, uint32_t byte_len)
     //    一次完整发送可显著减少 SPI 事务次数与协议开销。
     SPI_Display_Write_Data((uint8_t *)data, byte_len);
 }
+
+
 

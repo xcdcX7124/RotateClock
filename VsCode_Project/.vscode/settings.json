@@ -14,5 +14,8 @@
     "--query-driver=**",
     "--compile-commands-dir=c:\\Users\\Administrator\\Desktop\\v5.5.4\\1_LED\\build"
   ],
-  "idf.flashType": "UART"
+  "idf.flashType": "UART",
+  "idf.espIdfPathWin": "C:/Espressif/frameworks/esp-idf-v5.5.5/",
+  "idf.toolsPathWin": "C:\\Espressif",
+  "idf.pythonInstallPath": "C:\\Espressif\\tools\\idf-python\\3.11.2\\python.exe"
 }

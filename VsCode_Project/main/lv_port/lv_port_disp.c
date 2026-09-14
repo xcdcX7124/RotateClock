@@ -19,12 +19,12 @@
  *********************/
 #ifndef MY_DISP_HOR_RES
     #warning Please define or replace the macro MY_DISP_HOR_RES with the actual screen width, default value 320 is used for now.
-    #define MY_DISP_HOR_RES    240
+    #define MY_DISP_HOR_RES    240   /* 物理分辨率: 原生竖屏列(宽) */
 #endif
 
 #ifndef MY_DISP_VER_RES
     #warning Please define or replace the macro MY_DISP_HOR_RES with the actual screen height, default value 240 is used for now.
-    #define MY_DISP_VER_RES    320
+    #define MY_DISP_VER_RES    320   /* 物理分辨率: 原生竖屏行(高) */
 #endif
 
 /**********************
@@ -58,6 +58,9 @@ void lv_port_disp_init(void)
      * Initialize your display
      * -----------------------*/
     Display_Init();
+    /* 屏幕安装在立方体侧面, 默认姿态为横屏 (逻辑 320x240)。
+     * 上机校准: 若上下颠倒 -> 改成 DISPLAY_ROT_270 */
+    DISPLAY_Set_Rotation(DISPLAY_ROT_0);   /* MADCTL 固定为面板原生姿态, 旋转交给 LVGL sw_rotate */
 
     /*-----------------------------
      * Create a buffer for drawing
@@ -107,7 +110,12 @@ void lv_port_disp_init(void)
      *----------------------------------*/
 
     static lv_disp_drv_t disp_drv;                         /*Descriptor of a display driver*/
-    lv_disp_drv_init(&disp_drv);                    /*Basic initialization*/
+        lv_disp_drv_init(&disp_drv);
+
+    /* 旋转补偿: LVGL 刷新时旋转帧缓冲(sw_rotate), 页面索引对应的旋转由
+     * ui_orientation_set() 在运行时更新 driver->rotated */
+    disp_drv.sw_rotate = 1;
+    disp_drv.rotated   = LV_DISP_ROT_90;   /* 主页(第0页): 物理竖屏 -> 逻辑横屏 320x240 */  /*Basic initialization*/
 
     /*Set up the functions to access to your display*/
 
@@ -141,6 +149,9 @@ void lv_port_disp_init(void)
 static void disp_init(void)
 {
     Display_Init();
+    /* 屏幕安装在立方体侧面, 默认姿态为横屏 (逻辑 320x240)。
+     * 上机校准: 若上下颠倒 -> 改成 DISPLAY_ROT_270 */
+    DISPLAY_Set_Rotation(DISPLAY_ROT_0);   /* MADCTL 固定为面板原生姿态, 旋转交给 LVGL sw_rotate */
     /*You code here*/
 }
 
@@ -222,3 +233,7 @@ static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_colo
 /*This dummy typedef exists purely to silence -Wpedantic.*/
 typedef int keep_pedantic_happy;
 #endif
+
+
+
+

@@ -216,14 +216,30 @@ static bool touchpad_is_pressed(void)
     return false;
 }
 
+/* 触摸坐标与 0° 显示基准对齐 (XPT2046 轴方向修正)
+ * 真机症状判定: 点击屏幕左侧元素却触发右侧元素 = X 轴反向 -> 打开 X 镜像
+ *               点击上侧却触发下侧 = Y 轴反向 -> 打开 Y 镜像 (当前未发现)
+ * 注意: 此处的基准坐标会被 LVGL 按显示旋转再次变换, 因此所有旋转页面统一正确 */
+#define TOUCH_MIRROR_X     1
+#define TOUCH_MIRROR_Y     0
+
 /*Get the x and y coordinates if the touchpad is pressed*/
 static void touchpad_get_xy(lv_coord_t * x, lv_coord_t * y)
 {
-    /*Your code comes here*/
+    /* 原始坐标基准: 0° 竖屏 240x320 (x:0~240, y:0~320) */
+    lv_coord_t tx = (lv_coord_t)Touch_data.x;
+    lv_coord_t ty = (lv_coord_t)Touch_data.y;
 
-    (*x) = (lv_coord_t)Touch_data.x;
-    (*y) = (lv_coord_t)Touch_data.y;
-    
+    if (TOUCH_MIRROR_X) tx = 239 - tx;   /* 水平镜像 (物理左侧 -> 逻辑左侧) */
+    if (TOUCH_MIRROR_Y) ty = 319 - ty;   /* 垂直镜像 (暂未启用) */
+
+    if (tx < 0) tx = 0;
+    if (tx > 239) tx = 239;
+    if (ty < 0) ty = 0;
+    if (ty > 319) ty = 319;
+
+    (*x) = tx;
+    (*y) = ty;
 }
 
 // /*------------------
@@ -416,3 +432,4 @@ static void touchpad_get_xy(lv_coord_t * x, lv_coord_t * y)
 /*This dummy typedef exists purely to silence -Wpedantic.*/
 typedef int keep_pedantic_happy;
 #endif
+

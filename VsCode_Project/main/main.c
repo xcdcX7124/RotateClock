@@ -15,6 +15,7 @@
 #include "lv_port_disp.h"
 #include "lv_port_indev.h"
 #include "lv_tick.h"
+#include "ui_manager.h"
 
 
 weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
@@ -44,14 +45,7 @@ void app_main(void)
     lv_port_disp_init();    /* lvgl显示接口初始化,放在lv_init()的后面 */
     lv_port_indev_init();   /* lvgl输入接口初始化,放在lv_init()的后面 */
  
-    /*在屏幕中间创建一个120*50大小的按钮*/
-    lv_obj_t* switch_obj = lv_switch_create(lv_scr_act());
-    lv_obj_set_size(switch_obj, 120, 50);
-    lv_obj_align(switch_obj, LV_ALIGN_CENTER, 0, 0);
-
-    /* ===== 临时: 倾倒开关状态机测试任务, 终端打印当前模式, 接LVGL后可删除 ===== */
-    xTaskCreate((TaskFunction_t)Task_Tilt_Test, "Task_Tilt_Test", 3072, NULL, 3, NULL);
-    /* ======================================================================== */
+    ui_manager_init();  /* 创建设计系统 + 主界面并加载 */
 
     // nvs_flash_init();
     // OLED_Init();
@@ -63,6 +57,7 @@ void app_main(void)
     while (1)
     {
         // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
+        ui_manager_task();  // UI 任务: 后续接管倾转/数据刷新
         lv_task_handler();  // LVGL 任务管理
         vTaskDelay(2);    //主循环 2ms 调用一次 lv_task_handler,配合16ms刷新周期(约60FPS)
 
@@ -154,17 +149,4 @@ void TempSensor_GetData(void *pvParameters){
     }
 }
 
-/* ===== 临时: 倾倒开关状态机测试任务, 演示 LVGL 预留接口, 接LVGL后可删除 ===== */
-void Task_Tilt_Test(void *pvParameters){
-    TILT_GPIO_Init();              // 初始化 4 个 GPIO
-    printf("[TILT] task started, rotate cube to test\n");
-    while(1){
-        TILT_Update();             // 驱动状态机 (扫描+消抖+方向检测)
-        if (TILT_StateChanged()) { // ==== LVGL 预留接口调用示范 ====
-            printf("[UI ] page=%u raw=0x%02X dir=%-4s count=%u\n",
-                   (unsigned)TILT_GetMode(), (unsigned)TILT_ReadRaw(),
-                   TILT_DirName(TILT_GetDir()), (unsigned)TILT_GetChangeCount());
-        }
-        vTaskDelay(pdMS_TO_TICKS(TILT_POLL_MS));  // 20ms 轮询, 与消抖参数保持一致
-    }
-}
+
