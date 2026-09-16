@@ -1,6 +1,5 @@
 #include "wifista.h"
 #include "esp_wifi.h"
-#include "OLED.h"
 
 uint8_t WIFI_Status=0;
 
@@ -11,15 +10,10 @@ void WIFI_Event_Handler(void* event_handler_arg,esp_event_base_t event_base,int3
             esp_wifi_connect();
         }
         if(event_id == WIFI_EVENT_STA_CONNECTED){   //连接成功后执行下列代码
-            OLED_Clear();
-            OLED_Update();
-            OLED_ShowString(0,0,"WiFi Linked",OLED_8X16);
-            OLED_Update();
             
         }
         if(event_id == WIFI_EVENT_STA_DISCONNECTED){  //断开连接后执行下列代码
-            OLED_ShowString(0,0,"WiFi DISConn",OLED_8X16);
-            OLED_Update();
+            WIFI_Status=0;
             esp_wifi_connect();
         }
     }

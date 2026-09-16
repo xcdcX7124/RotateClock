@@ -1,5 +1,6 @@
 #include "ui_manager.h"
 #include "ui_theme.h"
+#include "ui_data.h"
 #include "ui_screen_home.h"
 #include "ui_screen_weather.h"
 #include "ui_screen_env.h"
@@ -26,6 +27,13 @@ static uint8_t  s_gest_phase   = 0;     /* 0=待命, 1=已离开主页待回 */
 static uint32_t s_gest_t0      = 0;     /* 离开主页的时刻 (lv_tick) */
 static bool     s_gest_from_settings = false; /* 本次序列起点是否在设置页 */
 
+/* 通知数据层: 页面已切换 -> 置全量脏标记, 保证新页面立即拿到最新数据 */
+static void notify_page_changed(void)
+{
+    ui_data_refresh_all();
+    ui_data_ui_set_page(s_current, s_in_settings);
+}
+
 void ui_manager_switch_to(uint8_t page)
 {
     if (page >= UI_PAGE_COUNT) return;
@@ -35,6 +43,7 @@ void ui_manager_switch_to(uint8_t page)
     ui_orientation_set(page);   /* 页面角度 -> 显示旋转 (0/90/180/270), 文字正对用户 */
     lv_scr_load(s_pages[page]);
     if (page == 3) ui_screen_calendar_restore_sub();   /* 恢复日历面子页 (日历/计时) */
+    notify_page_changed();
 }
 
 void ui_manager_init(void)
@@ -51,7 +60,9 @@ void ui_manager_init(void)
     lv_scr_load(s_pages[0]);
 #if UI_SETTINGS_PREVIEW
     lv_scr_load(s_settings);         /* 预览模式: 直接停在设置页 */
+    s_in_settings = true;
 #endif
+    notify_page_changed();           /* 初始全量刷新 + 上报页面状态 */
 }
 
 void ui_manager_task(void)
@@ -86,8 +97,9 @@ void ui_manager_task(void)
                 if (!s_gest_from_settings) {
                     /* 从主页往返 -> 进入设置 */
                     s_current = 0;
-                    lv_scr_load(s_settings);
                     s_in_settings = true;
+                    lv_scr_load(s_settings);
+                    notify_page_changed();
                 }
                 /* 从设置往返 -> 已回主页 (switch_to 已清标志), 无需再处理 */
             }
@@ -101,6 +113,3 @@ void ui_manager_task(void)
         }
     }
 }
-
-
-

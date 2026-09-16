@@ -6,25 +6,26 @@
 #include "nvs_flash.h"
 #include "ntp.h"
 #include "weather.h"
+#include "weather_storage.h"
 #include "display.h"
 #include "touch.h"
 #include "temp_sensor.h"
 #include "tilt_switch.h"
+#include "info_push.h"
 
 #include "lvgl.h"
 #include "lv_port_disp.h"
 #include "lv_port_indev.h"
 #include "lv_tick.h"
 #include "ui_manager.h"
+#include "ui_data.h"
 
-
-weather_storage_t Weather_Storage = {0};  //定义天气数据存储结构体
-weather_alert_storage_t Weather_Alert_Storage = {0};  //定义天气预警数据存储结构体
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 
 TaskHandle_t NTP_TimeSync_Handler;
 TaskHandle_t Weather_GetInfo_Handler;
 TaskHandle_t TempSensor_GetData_Handler;
+TaskHandle_t LVGL_Info_Push_Handler;
 
 weather_config_t Weather_config = {
         .api_key = "d0c616d3efbc44ac9b5c9b45a22058b2",  //配置和风天气的API KEY
@@ -35,7 +36,9 @@ weather_config_t Weather_config = {
 
 void Task_NTP_TimeSync(void *pvParameters);
 void Task_Weather_GetInfo(void *pvParameters);
+void TempSensor_GetData(void *pvParameters);
 void Task_Tilt_Test(void *pvParameters);
+void Task_LVGL_Info_Push(void *pvParameters);
 
 void app_main(void)
 {
@@ -45,31 +48,40 @@ void app_main(void)
     lv_port_disp_init();    /* lvgl显示接口初始化,放在lv_init()的后面 */
     lv_port_indev_init();   /* lvgl输入接口初始化,放在lv_init()的后面 */
  
+    ui_data_init();     /* 初始化 UI 数据层 (快照/队列/锁), 必须在 ui_manager_init 之前 */
     ui_manager_init();  /* 创建设计系统 + 主界面并加载 */
 
-    // nvs_flash_init();
-    // OLED_Init();
-    // WIFI_STA_Init();
-    // temp_sensor_init();
-    // xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,2,&NTP_TimeSync_Handler);
-    // xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"NTP_TimeSync",6144,NULL,2,&Weather_GetInfo_Handler);
-    // xTaskCreate((TaskFunction_t)TempSensor_GetData,"TempSensor_GetData",3072,NULL,2,&TempSensor_GetData_Handler);
+    nvs_flash_init();
+    WIFI_STA_Init();
+    temp_sensor_init();
+    xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,3,&NTP_TimeSync_Handler);
+    xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"Weather_GetInfo",6144,NULL,4,&Weather_GetInfo_Handler);
+    xTaskCreate((TaskFunction_t)TempSensor_GetData,"TempSensor_GetData",3072,NULL,3,&TempSensor_GetData_Handler);
+    xTaskCreate((TaskFunction_t)Task_LVGL_Info_Push,"LVGL_Info_Push",3072,NULL,2,&LVGL_Info_Push_Handler);
     while (1)
     {
-        // if(Touch_Get_XY(&Touch_data))printf("TouchData:X=%d,Y=%d\n",Touch_data.x,Touch_data.y);
-        ui_manager_task();  // UI 任务: 后续接管倾转/数据刷新
+        ui_manager_task();  // UI 任务: 倾转切页 (内部 20ms 节流)
+        ui_data_apply();    // 数据层: 消费脏标记刷新界面 + 分发事件
         lv_task_handler();  // LVGL 任务管理
-        vTaskDelay(2);    //主循环 2ms 调用一次 lv_task_handler,配合16ms刷新周期(约60FPS)
+        vTaskDelay(2);      // 主循环 2ms 一次, 配合16ms刷新周期(约60FPS)
 
     }
     
 }
 
-void Task_NTP_TimeSync(void *pvParameters){
+void Task_LVGL_Info_Push(void *pvParameters){
+    while(1){
+    Info_Push_Sync();
+    vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+void Task_NTP_TimeSync(void *pvParameters){  //在成功连接网络后才触发NTP初始化完成授时，初始化完成后自删除
     uint8_t NTP_Status=0;
     while(1){
         if(timer >= 1600000000){
             NTP_SyncStatus++;
+            vTaskDelete(NULL);
         }
             if(WIFI_Status==0){
                 vTaskDelay(1000);
@@ -80,7 +92,6 @@ void Task_NTP_TimeSync(void *pvParameters){
                     NTP_Status=1;
                 }
                 NTP_Get_Time();
-                vTaskDelay(50);
             }
         }  
     
@@ -93,41 +104,40 @@ void Task_Weather_GetInfo(void *pvParameters){
         }
         else
         {
-            weather_info_t *info = weather_get(&Weather_config);  //获取天气信息
-            weather_daily_forecast_t forecast_info ={0};
-            weather_alert_info_t *alart_info = weather_get_alert_and_forecast(&Weather_config,&forecast_info);
+            weather_info_t *info = weather_get(&Weather_config);  //获取当日天气信息
+            weather_alert_info_t *alart_info = weather_get_alert_and_forecast(&Weather_config,&forecast_info); //获取天气预警和预报信息
             
             if (info)
             {
-                weather_print_info(info); // 打印天气信息
-                weather_InfoStorage(info,&Weather_Storage);  //将数据转存到存储结构体里
+                weather_InfoStorage(info,&Weather_Storage);  //将天气预报数据转存到存储结构体里
+                weather_AlertStorage(alart_info,&Weather_Alert_Storage);  //将天气预警数据转存到存储结构体里
 
                 weather_print_alert_info(alart_info);
-                weather_AlertStorage(alart_info,&Weather_Alert_Storage);
-
+                weather_print_info(info); // 打印天气信息
                 weather_print_forecast_info(&forecast_info);
 
                 weather_alert_free(alart_info);
 
-                //天气预警读取可用下面的代码遍历输出
-                // for (uint8_t i = 0; i < Weather_Alert_Storage.count; i++)
-                // {
-                //     weather_alert_item_storage_t *item = &Weather_Alert_Storage.items[i];
+                // 天气预警读取可用下面的代码遍历输出
+                for (uint8_t i = 0; i < Weather_Alert_Storage.count; i++)
+                {
+                    weather_alert_item_storage_t *item = &Weather_Alert_Storage.items[i];
 
-                //     printf("[%d/%d] 预警名称: %s | 级别: %s | 颜色: %s | 时间: %s\n",
-                //            i + 1,
-                //            Weather_Alert_Storage.count,
-                //            item->event_name, // 预警事件（如：暴雨预警）
-                //            item->severity,   // 级别（如：Minor / Severe）
-                //            item->color_code, // 颜色（如：Yellow / Red）
-                //            item->pub_time);  // 发布时间
-                //         OLED_ShowString(0,48,item->severity,OLED_8X16);
-                //     printf("    标题: %s\n", item->headline);
-                //     }
-
+                    printf("[%d/%d] 预警名称: %s | 级别: %s | 颜色: %s | 时间: %s\n",
+                           i + 1,
+                           Weather_Alert_Storage.count,
+                           item->event_name, // 预警事件（如：暴雨预警）
+                           item->severity,   // 级别（如：Minor / Severe）
+                           item->color_code, // 颜色（如：Yellow / Red）
+                           item->pub_time);  // 发布时间
+                    printf("    标题: %s\n", item->headline);
+                    }
                     weather_info_free(info); // 释放天气数据
                 }
-            vTaskDelay(pdTICKS_TO_MS(1800000));  //延时30分钟
+                
+
+
+            vTaskDelay(pdMS_TO_TICKS(1800000));  //延时30分钟
         }
     }
 
@@ -135,17 +145,10 @@ void Task_Weather_GetInfo(void *pvParameters){
 }
 
 void TempSensor_GetData(void *pvParameters){
-    uint8_t i=0;
     while (1){
-        
-        if(i<=25){
-            i++;
-        }
-        else{
-            i=0;
-            temp_sensor_store();
-            printf("Temp:%f,Hum:%f,QNH:%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity,Temp_Sensor_Data.pressure);
-        } 
+        temp_sensor_store();
+        // printf("%f,%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity);
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
 

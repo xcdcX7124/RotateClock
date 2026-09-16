@@ -1,5 +1,5 @@
 #ifndef __WEATHER_H_
-#define __WEATHER_H
+#define __WEATHER_H_
 
 /* 
 
@@ -15,6 +15,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
 
 typedef enum {
     WEATHER_HEFENG  // 和风天气
@@ -196,4 +197,4 @@ void weather_print_forecast_info(const weather_daily_forecast_t *forecast);
 }
 #endif
 
-#endif  // __WEATHER_H__
+#endif  /* __WEATHER_H_ */ 

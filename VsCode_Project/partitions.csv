@@ -1,0 +1,6 @@
+# ESP32-S3 自定义分区表 (16MB flash)
+# 说明: 全量 GB2312 中文字库 + 多页面 UI 使 app 二进制超过默认 1.5MB 分区, 故扩到 4MB。
+# Name,   Type, SubType, Offset,   Size,       Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x400000,

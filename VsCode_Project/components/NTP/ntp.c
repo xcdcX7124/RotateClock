@@ -22,20 +22,9 @@ void NTP_Init(void){
 }
 
 void NTP_Get_Time(void){
-    OLED_ShowString(0,16,"    .  .",OLED_8X16);  //在屏幕上显示分隔符
-    OLED_ShowString(0,32,"  :  :",OLED_8X16);
 
     timer=time(NULL);
     local_time=localtime(&timer);//获取时间戳并转化为日期数据
-
-    OLED_ShowNum(0,16,local_time->tm_year + 1900,4,OLED_8X16);  //获取到的年份是与1900年的差值所以要固定增加1900
-    OLED_ShowNum(40,16,local_time->tm_mon + 1,2,OLED_8X16);     //获取到的月份范围是0-11，所以要固定加1
-    OLED_ShowNum(64,16,local_time->tm_mday,2,OLED_8X16);
-    OLED_ShowNum(0,32,local_time->tm_hour,2,OLED_8X16);
-    OLED_ShowNum(24,32,local_time->tm_min,2,OLED_8X16);
-    OLED_ShowNum(48,32,local_time->tm_sec,2,OLED_8X16);
-    OLED_Update();  //显示时间并更新屏幕
-
 
 }
 

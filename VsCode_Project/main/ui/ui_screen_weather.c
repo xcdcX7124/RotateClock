@@ -218,10 +218,18 @@ lv_obj_t *ui_screen_weather_create(void)
 
     make_label(fore2, "日出 05:59   日落 18:21", UI_FONT_CJK, UI_COL_DIM);
 
-    /* ---------- 下半: 预警卡 (跑马灯) ---------- */
-    alert_card(scr, lv_color_hex(0xFFC65C), lv_color_hex(0x604E1D),
+    /* ---------- 下半: 预警卡 (跑马灯) ----------
+     * 占位阶段: 与"台风黄色预警"文案一致的黄色配色(取自公共表);
+     * 接入数据后改用真实 color_code 调用 ui_alert_color_get() 即可 */
+    ui_alert_colors_t ac;
+    if (!ui_alert_color_get("yellow", &ac)) {
+        ac.txt = UI_COL_WARN_TXT;
+        ac.bdr = UI_COL_WARN_BDR;
+    }
+    alert_card(scr, ac.txt, ac.bdr,
                "台风黄色预警", "16:48 发布 · 明后天沿海大风降雨");
 
     return scr;
 }
+
 

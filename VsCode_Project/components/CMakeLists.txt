@@ -49,4 +49,19 @@ idf_component_register(
     REQUIRES ${requires}
 )
 
+# 目录内容变化时自动重新配置 (等价于安全的 CONFIGURE_DEPENDS;
+# 注意: 本文件会被 IDF 以 script 模式预展开, 直接使用 file(GLOB ... CONFIGURE_DEPENDS)
+# 会报 "invalid for script and package modes", 故改用标准属性机制)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/LV_TICK"
+    "${CMAKE_CURRENT_SOURCE_DIR}/TOUCH"
+    "${CMAKE_CURRENT_SOURCE_DIR}/DISPLAY"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SPI"
+    "${CMAKE_CURRENT_SOURCE_DIR}/WEATHER"
+    "${CMAKE_CURRENT_SOURCE_DIR}/NTP"
+    "${CMAKE_CURRENT_SOURCE_DIR}/WIFISTA"
+    "${CMAKE_CURRENT_SOURCE_DIR}/OLED"
+    "${CMAKE_CURRENT_SOURCE_DIR}/TEMP_SENSOR"
+    "${CMAKE_CURRENT_SOURCE_DIR}/TILT_SWITCH"
+)
 component_compile_options(-ffast-math -O3 -Wno-error=format -Wno-format)

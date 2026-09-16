@@ -31,7 +31,7 @@
 #define UI_COL_HOL_TXT   lv_color_hex(0x7FB0E0)  /* 节假日卡文字 (亮蓝)       */
 
 /* ------------------------- 字体 (均在 lv_conf.h 启用) ------------------------- */
-#define UI_FONT_TIME    &lv_font_montserrat_40    /* 大数字: HH:MM:SS 等权重   */
+#define UI_FONT_TIME    &lv_font_montserrat_32    /* 大数字 HH:MM:SS: 40号总宽190px>左列174px会flex收缩致竖排; 32号总宽~156px可容纳 */
 #define UI_FONT_HERO    &lv_font_montserrat_32    /* 天气页大温度               */
 #define UI_FONT_MID     &lv_font_montserrat_20    /* 明日卡片温度等             */
 #define UI_FONT_NUM     &lv_font_montserrat_14    /* 数值/单位 (含 ° 符号)     */
@@ -40,12 +40,24 @@
 #define UI_FONT_CJK     &ui_font_cjk_14           /* 中文(微软雅黑14: ASCII+GB2312全量) */
 #define UI_FONT_CJK_L   &ui_font_cjk_16           /* 中文大字(微软雅黑16: 天气+日历子集) */
 
+
+/* ------------------------- 预警等级配色 (和风 color_code, 大小写不敏感) ------------------------- */
+typedef struct {
+    lv_color_t txt;   /* 图标/文字颜色 */
+    lv_color_t bg;    /* 背景颜色     */
+    lv_color_t bdr;   /* 边框颜色     */
+} ui_alert_colors_t;
+
+/* 按等级取配色 (yellow/orange/red/blue, 大小写均可);
+ * 命中返回 true 并填充 out; 未知等级返回 false (调用方回退默认琥珀) */
+bool ui_alert_color_get(const char *code, ui_alert_colors_t *out);
 /* ------------------------- 共享样式 ------------------------- */
 lv_style_t *ui_theme_style_card(void);   /* 深色卡片: 圆角10 + 1px 边框 */
 
 void ui_theme_init(void);                /* 初始化共享样式 (可重复调用) */
 
 #endif /* __UI_THEME_H_ */
+
 
 
 
