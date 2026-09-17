@@ -13,6 +13,10 @@
 #include "display.h"
 #include <stdbool.h>
 #include "spi.h"
+#include "esp_attr.h"
+#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /*********************
  *      DEFINES
@@ -35,6 +39,7 @@
  *  STATIC PROTOTYPES
  **********************/
 static void disp_init(void);
+static void disp_wait_cb(lv_disp_drv_t * drv);
 
 static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_color_t * color_p);
 //static void gpu_fill(lv_disp_drv_t * disp_drv, lv_color_t * dest_buf, lv_coord_t dest_width,
@@ -87,10 +92,13 @@ void lv_port_disp_init(void)
      *      and you only need to change the frame buffer's address.
      */
 
-    /* Example for 1) */
+    /* 双缓冲 + DMA: LVGL 用 buf_1 渲染时, buf_2 的内容正由 DMA 发送,
+     * 两者并行 —— 这是提升帧率的关键 (见 lv_refr.c 的 partial double buffered 逻辑)。
+     * 缓冲分配在静态区, 满足 DMA 可访问要求。 */
     static lv_disp_draw_buf_t draw_buf_dsc_1;
-    static lv_color_t buf_1[MY_DISP_HOR_RES * 10];                          /*A buffer for 10 rows*/
-    lv_disp_draw_buf_init(&draw_buf_dsc_1, buf_1, NULL, MY_DISP_HOR_RES * 10);   /*Initialize the display buffer*/
+    static lv_color_t buf_1[MY_DISP_HOR_RES * 40];                          /*A buffer for 10 rows*/
+    static lv_color_t buf_2[MY_DISP_HOR_RES * 40];                          /*An other buffer for 10 rows*/
+    lv_disp_draw_buf_init(&draw_buf_dsc_1, buf_1, buf_2, MY_DISP_HOR_RES * 40);   /*Initialize the display buffer*/
 
     // /* Example for 2) */
     // static lv_disp_draw_buf_t draw_buf_dsc_2;
@@ -125,6 +133,9 @@ void lv_port_disp_init(void)
 
     /*Used to copy the buffer's content to the display*/
     disp_drv.flush_cb = disp_flush;
+
+    /* 等待回调: 避免双缓冲下 LVGL 的 while(flushing) 变成 CPU 空转自旋 */
+    disp_drv.wait_cb = disp_wait_cb;
 
     /*Set a display buffer*/
     disp_drv.draw_buf = &draw_buf_dsc_1;
@@ -171,41 +182,63 @@ void disp_disable_update(void)
     disp_flush_enabled = false;
 }
 
+/* -------------------------------------------------------------------------
+ * 等待回调: LVGL 在"等上一块 DMA 发完才能复用缓冲"时会循环调用本函数。
+ * 若不提供, 该 while 循环体为空 => CPU 100% 自旋空转 (滑动重绘整屏时
+ * 每帧要等 32 个分块, CPU 占用会飙高而帧率被拖低)。
+ * 这里让出 CPU, 使网络/传感器等任务得以运行, DMA 完成中断也能及时响应。
+ *
+ * 说明: vTaskDelay 的最小粒度是 1 tick(本工程 HZ=1000, 即 1ms), 而单个
+ *       分块的 DMA 传输仅约 0.7ms, 因此先做一次极短让出(taskYIELD)而非
+ *       直接睡 1ms, 避免"等过头"造成额外延迟。
+ * ------------------------------------------------------------------------- */
+static void disp_wait_cb(lv_disp_drv_t * drv)
+{
+    (void)drv;
+    taskYIELD();     /* 让出 CPU 给同优先级/更高优先级任务, 不引入 1ms 级延迟 */
+}
+
+/* -------------------------------------------------------------------------
+ * DMA 传输完成回调 (ISR 上下文)
+ * 数据已由 DMA 发完, 通知 LVGL "本块可以复用了" -> 触发缓冲区交换/下一块绘制。
+ * ------------------------------------------------------------------------- */
+static void disp_flush_done_cb(void *arg)
+{
+    lv_disp_drv_t *drv = (lv_disp_drv_t *)arg;
+    lv_disp_flush_ready(drv);
+}
+
 /*Flush the content of the internal buffer the specific area on the display
- *You can use DMA or any hardware acceleration to do this operation in the background but
- *'lv_disp_flush_ready()' has to be called when finished.*/
+ * 用 DMA 异步发送: 提交后立即返回, CPU 可继续渲染下一块(双缓冲并行)。
+ * 注意: 必须在 DMA 真正完成后才调用 lv_disp_flush_ready(), 否则 LVGL 会在
+ *       数据还在发送时就复用该缓冲, 导致花屏。*/
 static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_color_t * color_p)
 {
     if(disp_flush_enabled) {
-        /*The most simple case (but also the slowest) to put all pixels to the screen one-by-one*/
-
-        // int32_t x;
-        // int32_t y;
-        // for(y = area->y1; y <= area->y2; y++) {
-        //     for(x = area->x1; x <= area->x2; x++) {
-        //         /*Put a pixel to the display. For example:*/
-        //         /*put_px(x, y, *color_p)*/
-        //         color_p++;
-        //     }
-        // }
-
-        // 1. 计算本次刷新的像素总数和总字节数
-        // 1. 计算当前刷新的宽、高及总字节数
-        uint32_t width = (area->x2 - area->x1 + 1);
+        uint32_t width  = (area->x2 - area->x1 + 1);
         uint32_t height = (area->y2 - area->y1 + 1);
-        uint32_t size_in_bytes = width * height * 2; // RGB565 每个像素占 2 字节
+        uint32_t size_in_bytes = width * height * 2;   /* RGB565: 2 字节/像素 */
 
-        // 2. 设置 LCD 显示窗口 
-        Address_set(area->x1, area->y1, area->x2, area->y2); 
+        /* 设置 LCD 显示窗口 (命令+参数为短事务, 保持阻塞发送) */
+        Address_set(area->x1, area->y1, area->x2, area->y2);
 
-        // 一次性发送所有像素
-        Display_write_pixels((const uint8_t *)color_p, size_in_bytes);
+        /* 像素数据走 DMA 异步发送; 拉高 DC 表示后续为数据 */
+        DISPLAY_DC(1);
+        esp_err_t err = SPI_Display_Write_Pixels_DMA((const uint8_t *)color_p,
+                                                     size_in_bytes,
+                                                     disp_flush_done_cb,
+                                                     (void *)disp_drv);
+        if (err != ESP_OK) {
+            /* 描述符池满等异常: 退化为阻塞发送, 保证画面不错乱 */
+            Display_write_pixels((const uint8_t *)color_p, size_in_bytes);
+            lv_disp_flush_ready(disp_drv);
+        }
+        /* 成功提交则等待 DMA 完成回调来调用 flush_ready */
+        return;
     }
 
-    /*IMPORTANT!!!
-     *Inform the graphics library that you are ready with the flushing*/
+    /* 刷新被禁用: 直接告知完成, 避免 LVGL 卡住等待 */
     lv_disp_flush_ready(disp_drv);
-
 }
 
     

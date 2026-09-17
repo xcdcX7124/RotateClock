@@ -1,6 +1,8 @@
 #include "ui_data.h"
 #include "ui_status_bar.h"
 #include "ui_screen_home.h"
+#include "ui_screen_weather.h"
+#include "ui_screen_env.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -84,6 +86,15 @@ static uint32_t    s_act_dropped;
 /* ------------------------- ③ 状态镜像 (UI -> 中间层) ------------------------- */
 static ui_state_t s_uistate;
 static uint32_t   s_uistate_ver;
+
+/* ------------------------- 当前可见页 (刷新策略 B) -------------------------
+ * 仅由 LVGL 任务写入/读取 (ui_data_ui_set_page 与 ui_data_apply 都在主循环),
+ * 因此无需加锁。ui_data_apply() 只在页面对应位可见时刷新其控件, 避免
+ * 非当前页也重绘造成的无效开销; 切页时 ui_manager 会调 refresh_all()
+ * 重新置位脏标记, 保证新页面立刻拿到最新数据。
+ * ------------------------------------------------------------------------- */
+static uint8_t s_cur_page        = 0;     /* 当前页索引 (0~3)   */
+static bool    s_cur_in_settings = false; /* 是否显示设置叠加层 */
 
 /* ------------------------- 内部工具 ------------------------- */
 
@@ -332,6 +343,10 @@ static void uistate_touch(void)
 
 void ui_data_ui_set_page(uint8_t page, bool in_settings)
 {
+    /* 同步本地副本供 ui_data_apply() 判断当前可见页 (同一任务, 无需加锁) */
+    s_cur_page        = page;
+    s_cur_in_settings = in_settings;
+
     LOCK(s_lock_state);
     if (s_uistate.page != page || s_uistate.in_settings != in_settings) {
         s_uistate.page        = page;
@@ -432,28 +447,52 @@ void ui_data_apply(void)
     if (d_settings) { s_dirty.settings = false; }
     UNLOCK(s_lock_data);
 
-    /* ---------- ② 锁外: 应用到界面 (lv_* 只在此处出现) ---------- */
+    /* ---------- ② 锁外: 应用到界面 (lv_* 只在此处出现) ----------
+     * 刷新策略 B: 只驱动"当前可见页"的控件, 其余页面的数据仅保留在快照中,
+     * 待切页时由 ui_manager -> ui_data_refresh_all() 重新置脏后再刷。
+     * 状态栏是所有页面共用的公共组件, 无论在哪一页都刷新。            */
 
     /* 状态栏 (所有已注册实例)。时间未就绪时跳过, 保留初始占位 "--" */
     if (d_time && t_valid) ui_status_bar_set_time(&s_tmp_time);
     if (d_sync)            ui_status_bar_set_sync(s_tmp_sync);
 
-    /* 主页 (第 0 页) */
-    if (d_time && t_valid) ui_screen_home_update_time(&s_tmp_time);
-    if (d_weather) {
-        ui_status_bar_set_city(s_tmp_weather.is_valid ? s_tmp_weather.city : NULL);
-        ui_screen_home_update_weather(&s_tmp_weather);
-    }
-    if (d_forecast) ui_screen_home_update_forecast(&s_tmp_forecast);
-    if (d_alert)    ui_screen_home_update_alert(&s_tmp_alert);
-    if (d_env)      ui_screen_home_update_env(&s_tmp_env);
+    /* 设置叠加层不刷页面数据 (其控件不在本层), 返回后由 refresh_all 补刷 */
+    if (!s_cur_in_settings) {
+        switch (s_cur_page) {
+        case 0: /* ---------- 主页 ---------- */
+            if (d_time && t_valid) ui_screen_home_update_time(&s_tmp_time);
+            if (d_weather) {
+                ui_status_bar_set_city(s_tmp_weather.is_valid ? s_tmp_weather.city : NULL);
+                ui_screen_home_update_weather(&s_tmp_weather);
+            }
+            if (d_forecast) ui_screen_home_update_forecast(&s_tmp_forecast);
+            if (d_alert)    ui_screen_home_update_alert(&s_tmp_alert);
+            if (d_env)      ui_screen_home_update_env(&s_tmp_env);
+            break;
 
-    /* TODO(后续接入): 天气页 / 环境页 / 日历页 / 设置页
-     *   - 天气页:    d_weather / d_forecast / d_alert
-     *   - 环境页:    d_env / d_trend
-     *   - 日历页:    d_time
-     *   - 设置页:    d_settings
-     *   - 趋势数据: 环境页在 LVGL 任务中调用 ui_data_get_trend() 获取。 */
+        case 1: /* ---------- 天气页 ---------- */
+            if (d_weather)  ui_screen_weather_update_weather(&s_tmp_weather);
+            if (d_forecast) ui_screen_weather_update_forecast(&s_tmp_forecast);
+            if (d_alert)    ui_screen_weather_update_alert(&s_tmp_alert);
+            break;
+
+        case 2: /* ---------- 环境页 ----------
+                 * 室内来自 d_env, 室外对比来自 d_weather;
+                 * 趋势曲线由页面内部调 ui_data_get_trend() 拉取, 故 d_trend
+                 * 也触发一次刷新 (数据本身不在本次快照里传递) */
+            if (d_env || d_weather || d_trend) {
+                ui_screen_env_update(d_env     ? &s_tmp_env     : NULL,
+                                     d_weather ? &s_tmp_weather : NULL);
+            }
+            break;
+
+        case 3: /* TODO(接入): 日历页 (d_time) */
+            break;
+
+        default:
+            break;
+        }
+    }
 
     /* ---------- ③ 事件分发 ---------- */
     ui_event_t ev;

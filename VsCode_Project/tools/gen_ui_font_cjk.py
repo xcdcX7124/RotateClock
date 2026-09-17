@@ -105,6 +105,8 @@ L.append(" * %s - 由 tools/gen_ui_font_cjk.py 自动生成, 请勿手改" % FON
 L.append(" * 字体: Microsoft YaHei %dpx, bpp=%d; 统一基线规则 ofs_y=ascent-y1%s" % (SIZE, BPP, "; 子集模式" if SUBSET else ""))
 L.append(" *******************************************************************************/")
 L.append('#include "lvgl.h"')
+if SIZE != 14:
+    L.append('#include "ui_font_cjk_14.h"   /* fallback 目标字体声明 */')
 L.append("")
 L.append("static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {")
 L.append(hexdump(bitmap))
@@ -161,7 +163,11 @@ L.append("#if LV_VERSION_CHECK(7, 4, 0) || LVGL_VERSION_MAJOR >= 8")
 L.append("    .underline_position = -1,")
 L.append("    .underline_thickness = 1,")
 L.append("#endif")
-L.append("    .dsc = &font_dsc")
+L.append("    .dsc = &font_dsc,")
+# fallback: 本字体缺字时由 14px 全量字库补位 (LVGL 原生机制, 不额外占用 flash)
+# 仅 16px 子集需要; 14px 本身已是全量, 不设 fallback
+if SIZE != 14:
+    L.append("    .fallback = &ui_font_cjk_14   /* 缺字时回退到 14px 全量字库 (含全部 GB2312) */")
 L.append("};")
 L.append("")
 c_code = "\n".join(L)
@@ -174,6 +180,7 @@ extern "C" {
 #endif
 
 #include "lvgl.h"
+#include "ui_font_cjk_14.h"   /* fallback 目标字体声明 */
 
 LV_FONT_DECLARE(%s)
 

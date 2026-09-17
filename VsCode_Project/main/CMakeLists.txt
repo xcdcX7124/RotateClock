@@ -14,6 +14,7 @@ idf_component_register(
         "ui/ui_screen_timer.c"
         "ui/ui_screen_settings.c"
         "ui/ui_calendar_marks.c"
+        "ui/ui_lunar.c"
         "ui/ui_orientation.c"
         "ui/ui_font_cjk_14.c"
         "ui/ui_font_cjk_16.c"

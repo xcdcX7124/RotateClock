@@ -21,6 +21,7 @@
 #include "ui_data.h"
 
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
+uint8_t Weather_Update_Flag=1;
 
 TaskHandle_t NTP_TimeSync_Handler;
 TaskHandle_t Weather_GetInfo_Handler;
@@ -72,6 +73,12 @@ void app_main(void)
 void Task_LVGL_Info_Push(void *pvParameters){
     while(1){
     Info_Push_Sync();
+
+    if(Weather_Update_Flag>=1){
+        Weather_Update_Flag=0;
+        Info_Push_Weather();
+    }
+    
     vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
@@ -136,8 +143,9 @@ void Task_Weather_GetInfo(void *pvParameters){
                 }
                 
 
-
+            Weather_Update_Flag++;
             vTaskDelay(pdMS_TO_TICKS(1800000));  //延时30分钟
+
         }
     }
 

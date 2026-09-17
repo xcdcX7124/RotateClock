@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include "lvgl.h"
+#include "ui_font_cjk_14.h"   /* fallback 目标字体声明 */
 
 LV_FONT_DECLARE(ui_font_cjk_16)
 

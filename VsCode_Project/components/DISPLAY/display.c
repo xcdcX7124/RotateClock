@@ -46,20 +46,46 @@ void Display_Backlight_off(void){
     vTaskDelay(pdMS_TO_TICKS(10));
 }
 
+/* -------------------------------------------------------------------------
+ * 设置显示窗口
+ * 优化: 原实现每个字节各发一次 SPI 事务 (命令1 + 参数4 + 命令1 + 参数4 +
+ *       命令1 = 11 次阻塞轮询), 而每次 flush 都要调用本函数, 分块刷新时
+ *       开销被放大数十倍。
+ *       这里把 4 个单字节参数合并为 1 次 4 字节传输 (ILI9341 的 0x2A/0x2B
+ *       本就是 4 字节参数), 事务数 11 -> 5。
+ * 注意: DC 引脚需在命令/参数之间切换, 故命令与参数必须分成两次传输,
+ *       无法进一步合并为单次; 本函数保持与原来相同的事务边界语义。
+ * ------------------------------------------------------------------------- */
 void Address_set(int16_t x1,int16_t y1,int16_t x2,int16_t y2)
 {
-        Display_write_cmd(0x2a);
-	Display_write_data(x1>>8);
-	Display_write_data(x1);
-	Display_write_data(x2>>8);
-	Display_write_data(x2);
-        Display_write_cmd(0x2b);
-	Display_write_data(y1>>8);
-	Display_write_data(y1);
-	Display_write_data(y2>>8);
-	Display_write_data(y2);
-	Display_write_cmd(0x2c); 							 
+    /* 0x2A 列地址(X): 先发命令(DC=0), 再发 4 字节参数(DC=1) */
+    uint8_t col[4] = {
+        (uint8_t)(x1 >> 8), (uint8_t)x1,
+        (uint8_t)(x2 >> 8), (uint8_t)x2,
+    };
+    uint8_t cmd = 0x2a;
+    DISPLAY_DC(0);
+    SPI_Display_Write_Data(&cmd, 1);
+    DISPLAY_DC(1);
+    SPI_Display_Write_Data(col, 4);
+
+    /* 0x2B 页地址(Y) */
+    uint8_t row[4] = {
+        (uint8_t)(y1 >> 8), (uint8_t)y1,
+        (uint8_t)(y2 >> 8), (uint8_t)y2,
+    };
+    cmd = 0x2b;
+    DISPLAY_DC(0);
+    SPI_Display_Write_Data(&cmd, 1);
+    DISPLAY_DC(1);
+    SPI_Display_Write_Data(row, 4);
+
+    /* 0x2C 开始写显存 (后续像素数据由调用方以 DMA 发出) */
+    cmd = 0x2c;
+    DISPLAY_DC(0);
+    SPI_Display_Write_Data(&cmd, 1);
 }
+
 void LCD_Clear(uint16_t color) 
 {	
     // 1. 设置全屏显示窗口 (0x2A/0x2B)，并发送 0x2C 开始写 SRAM
