@@ -10,9 +10,9 @@ file(GLOB_RECURSE OTHER_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/WEATHER/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/NTP/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/WIFISTA/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/OLED/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/TEMP_SENSOR/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/TILT_SWITCH/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Buzzer/*.c"
 )
 
 # 3. 将 LVGL 源码与所有子模块源码强行合并为一个完整列表
@@ -20,6 +20,7 @@ set(ALL_SRCS ${LVGL_SRCS} ${OTHER_SRCS})
 
 # 4. 包含头文件目录
 set(include_dirs
+    Buzzer
     TILT_SWITCH
     TEMP_SENSOR
     LV_TICK
@@ -30,8 +31,7 @@ set(include_dirs
     SPI
     WEATHER
     NTP
-    WIFISTA
-    OLED)
+    WIFISTA)
 
 set(requires
     esp_timer
@@ -60,8 +60,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/WEATHER"
     "${CMAKE_CURRENT_SOURCE_DIR}/NTP"
     "${CMAKE_CURRENT_SOURCE_DIR}/WIFISTA"
-    "${CMAKE_CURRENT_SOURCE_DIR}/OLED"
     "${CMAKE_CURRENT_SOURCE_DIR}/TEMP_SENSOR"
     "${CMAKE_CURRENT_SOURCE_DIR}/TILT_SWITCH"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Buzzer"
 )
 component_compile_options(-ffast-math -O3 -Wno-error=format -Wno-format)

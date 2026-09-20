@@ -36,16 +36,6 @@ void Display_hard_reset(void){
     vTaskDelay(pdMS_TO_TICKS(100));
 }
 
-void Display_Backlight_on(void){
-    DISPLAY_LED(1);
-    vTaskDelay(pdMS_TO_TICKS(10));
-}
-
-void Display_Backlight_off(void){
-    DISPLAY_LED(0);
-    vTaskDelay(pdMS_TO_TICKS(10));
-}
-
 /* -------------------------------------------------------------------------
  * 设置显示窗口
  * 优化: 原实现每个字节各发一次 SPI 事务 (命令1 + 参数4 + 命令1 + 参数4 +
@@ -156,22 +146,12 @@ void Display_Init(void){
     GPIO_cfg_Structure.pull_up_en=GPIO_PULLUP_ENABLE;
     gpio_config(&GPIO_cfg_Structure);
 
-    GPIO_cfg_Structure.intr_type=GPIO_INTR_DISABLE;
-    GPIO_cfg_Structure.mode=GPIO_MODE_OUTPUT;
-    GPIO_cfg_Structure.pin_bit_mask=1ull << GPIO_NUM_40;
-    GPIO_cfg_Structure.pull_down_en=GPIO_PULLDOWN_ENABLE;
-    GPIO_cfg_Structure.pull_up_en=GPIO_PULLUP_DISABLE;
-    gpio_config(&GPIO_cfg_Structure);
-
-
     DISPLAY_RST(1);
     vTaskDelay(pdMS_TO_TICKS(5));
     DISPLAY_RST(0);
     vTaskDelay(pdMS_TO_TICKS(15));
     DISPLAY_RST(1);
     vTaskDelay(pdMS_TO_TICKS(15));
-
-    Display_Backlight_on();
 
     Display_write_cmd(0xCB);  
 
