@@ -95,6 +95,8 @@ void lv_port_indev_init(void)
     lv_indev_drv_init(&indev_drv);
     indev_drv.type = LV_INDEV_TYPE_POINTER;
     indev_drv.read_cb = touchpad_read;
+    indev_drv.scroll_limit = 28;   /* 滚动触发位移阈值: 默认10 -> 28, 降低轻微拖动/手抖误翻页 */
+    indev_drv.scroll_throw = 25;   /* 甩动衰减: 默认10 -> 25, 惯性变短不易滑飞 */
     indev_touchpad = lv_indev_drv_register(&indev_drv);
 
     // /*------------------
@@ -432,4 +434,6 @@ static void touchpad_get_xy(lv_coord_t * x, lv_coord_t * y)
 /*This dummy typedef exists purely to silence -Wpedantic.*/
 typedef int keep_pedantic_happy;
 #endif
+
+
 

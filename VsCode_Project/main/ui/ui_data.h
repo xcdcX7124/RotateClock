@@ -50,6 +50,118 @@ typedef struct {
     bool    valid;     /* 该点是否有效  */
 } ui_trend_point_t;
 
+/* =========================================================================
+ * 倒数日 (用户自定义日期, 如生日 / 发薪日 / 纪念日)
+ * -------------------------------------------------------------------------
+ * 固定两条, 与日历页底部的两个格子一一对应 (index 0 -> 左格, 1 -> 右格)。
+ *
+ * 两种重复模式 (repeat 字段):
+ *   UI_CD_REPEAT_YEARLY  : 每年重复 —— month/day 都有效, 如生日、纪念日。
+ *                          今年已过则自动顺延到明年。
+ *   UI_CD_REPEAT_MONTHLY : 每月重复 —— 只用 day (month 忽略, 建议填 0),
+ *                          如发薪日、还款日。本月已过则顺延到下月。
+ *
+ * "还有几天"由 UI 侧结合当天日期实时算出, 日期本身不含年份。
+ * ========================================================================= */
+#define UI_COUNTDOWN_MAX       2    /* 固定两条 (对应页面两个格子) */
+#define UI_COUNTDOWN_LABEL_LEN 16   /* 名称文本长度上限 (含结尾 '\0') */
+
+/* 倒数日重复模式 */
+typedef enum {
+    UI_CD_REPEAT_YEARLY = 0,   /* 每年重复 (默认): 需要 month + day */
+    UI_CD_REPEAT_MONTHLY       /* 每月重复: 只用 day, month 忽略 */
+} ui_countdown_repeat_t;
+
+typedef struct {
+    char    label[UI_COUNTDOWN_LABEL_LEN]; /* 名称, 如 "生日" / "发薪日" */
+    uint8_t month;                         /* 公历月 1~12 (月重复时忽略) */
+    uint8_t day;                           /* 公历日 1~31              */
+    uint8_t repeat;                        /* ui_countdown_repeat_t    */
+    bool    valid;                         /* 该项是否有效; false 则跳过 */
+} ui_countdown_t;
+
+/* =========================================================================
+ * 计时页 (闹钟 / 倒计时 / 番茄钟)
+ * -------------------------------------------------------------------------
+ * 三个模式共用一份数据, 由 ui_data_set_timer() 一次性同步 (同步函数风格,
+ * 与 ui_data_set_countdown() 一致): index 0 -> 左格, 1 -> 右格。
+ *
+ * 职责划分:
+ *   - 计时本身 (谁在数秒 / 何时到点) 由中间层负责;
+ *     中间层周期调用 ui_data_set_timer() 把最新状态推给界面。
+ *   - 界面只负责"显示", 并把用户操作经 ui_action 队列回传给中间层。
+ *   - 闹钟的"还有多久"由界面结合当前时间算出 (需要传 struct tm)。
+ * ========================================================================= */
+#define UI_ALARM_MAX        3    /* 闹钟列表最多 3 条 (对应页面 3 行) */
+#define UI_TIMER_ROUNDS     4    /* 番茄钟每轮段数 (对应页面 4 个圆点) */
+
+/* 闹钟重复位掩码 (bit0=周一 ... bit6=周日); 0 表示"单次" */
+#define UI_ALARM_REP_MON     (1u << 0)
+#define UI_ALARM_REP_TUE     (1u << 1)
+#define UI_ALARM_REP_WED     (1u << 2)
+#define UI_ALARM_REP_THU     (1u << 3)
+#define UI_ALARM_REP_FRI     (1u << 4)
+#define UI_ALARM_REP_SAT     (1u << 5)
+#define UI_ALARM_REP_SUN     (1u << 6)
+#define UI_ALARM_REP_WORKDAY (UI_ALARM_REP_MON | UI_ALARM_REP_TUE | UI_ALARM_REP_WED | \
+                              UI_ALARM_REP_THU | UI_ALARM_REP_FRI)
+#define UI_ALARM_REP_ALL     (0x7Fu)
+
+typedef struct {
+    uint8_t hour;      /* 0~23                        */
+    uint8_t minute;    /* 0~59                        */
+    uint8_t repeat;    /* 重复位掩码; 0 = 仅一次        */
+    bool    enabled;   /* 是否启用 (关闭的闹钟仍显示)   */
+    bool    valid;     /* 该行是否有效; false 则显示占位 */
+} ui_alarm_item_t;
+
+typedef struct {
+    /* ---------- 闹钟模式 ---------- */
+    ui_alarm_item_t alarms[UI_ALARM_MAX]; /* 列表 (前 3 行) */
+
+    /* ---------- 倒计时模式 ---------- */
+    uint32_t cd_total_s;   /* 本次设定的总秒数 (0 = 未设定) */
+    uint32_t cd_left_s;    /* 剩余秒                        */
+    bool     cd_running;   /* 是否运行中                    */
+
+    /* ---------- 番茄钟模式 ---------- */
+    /* 本轮设定值 (与倒计时的 cd_total_s 语义对称):
+     * 用于让中间层读到"当前设定的工作/休息时长", 也让弹窗能用推来的值预填。
+     * 0 表示尚未设定; 此时界面回退到默认值 (工作 25 分 / 休息 5 分)。 */
+    uint32_t pomo_work_s;  /* 工作时间 (秒)                 */
+    uint32_t pomo_rest_s;  /* 休息时间 (秒)                 */
+    uint32_t pomo_left_s;  /* 当前阶段剩余秒                */
+    uint8_t  pomo_phase;   /* 0 = 工作, 1 = 休息            */
+    uint8_t  pomo_round;   /* 当前第几段 (1 起; 0 视为 1)   */
+    uint8_t  pomo_rounds;  /* 每轮总段数 (0 视为 4)         */
+    uint8_t  pomo_done;    /* 今日已完成番茄数              */
+    bool     pomo_running; /* 是否运行中                    */
+} ui_timer_data_t;
+
+/* =========================================================================
+ * 计时页同步 (中间层 -> UI, 任意任务可调)
+ * -------------------------------------------------------------------------
+ * 调用示例:
+ *     ui_timer_data_t td = {0};
+ *     td.alarms[0] = (ui_alarm_item_t){ 7, 30, UI_ALARM_REP_WORKDAY, true, true };
+ *     td.cd_total_s = 600; td.cd_left_s = 420; td.cd_running = true;
+ *     td.pomo_work_s = 1500; td.pomo_rest_s = 300;    设定: 25 分 / 5 分 
+ *     td.pomo_left_s = 1481; td.pomo_phase = 0; td.pomo_round = 1;
+ *     td.pomo_rounds = 4; td.pomo_done = 2; td.pomo_running = true;
+ *     ui_data_set_timer(&td);
+ *
+ * 规则:
+ *   - data == NULL 表示"本次不更新" (界面保持原样)
+ *   - 结构体是一次性全量同步; 不想改的字段请沿用上次的值
+ *   - hour/minute 越界 / valid=false 的闹钟行显示占位 "--"
+ *   - 倒计时未设定 (cd_total_s == 0 且 cd_left_s == 0) 时显示占位
+ * ========================================================================= */
+void ui_data_set_timer(const ui_timer_data_t *data);
+
+/* 计时数据读取 (仅 LVGL 任务内部使用, 与 set 对称)
+ * 用途: 编辑弹窗打开时用当前值预填 (如点某条闹钟时带出它的时间与重复日) */
+void ui_data_get_timer(ui_timer_data_t *out);
+
 /* ------------------------- 设置项 ------------------------- */
 typedef struct {
     uint8_t  brightness;    /* 亮度 0~100                     */
@@ -99,10 +211,22 @@ typedef enum {
     UI_ACTION_COUNTDOWN_START,
     UI_ACTION_COUNTDOWN_PAUSE,
     UI_ACTION_COUNTDOWN_RESET,
-    UI_ACTION_POMO_START,
-    UI_ACTION_POMO_PAUSE,
-    UI_ACTION_POMO_RESET,
-    UI_ACTION_POMO_SKIP,
+    UI_ACTION_COUNTDOWN_DISMISS,   /* 倒计时结束提示: 用户确认关闭 (arg0 = 预留, 传 0)  */
+    UI_ACTION_ALARM_STOP,          /* 闹钟响铃提示: 停止 (arg0 = 闹钟索引)                     */
+    UI_ACTION_ALARM_SNOOZE,        /* 闹钟响铃提示: 再睡 N 分钟 (arg0 = 贪睡分钟)               */
+    UI_ACTION_POMO_START,         /* arg0 = 工作时长(秒), arg1 = 休息时长(秒), arg2 = 本轮总段数
+                                   *   语义: 一次点击 = "设定参数并立即开始一轮新番茄"
+                                   *         (相当于把倒计时的 SET + START 合并成一条动作)
+                                   *   三处发送点 (ui_screen_timer.c 已核对):
+                                   *     预设 chip    -> arg0 = 1500/2700/3600, arg1 = 300, arg2 = 4
+                                   *     弹窗"确定"   -> arg0 = 0~3600, arg1 = 0~1800, arg2 = 1~4 (= UI_TIMER_ROUNDS, 与页面圆点数一致)
+                                   *     开始/暂停键  -> arg0 = 界面保存的工作秒数(此处 >0), arg1/arg2 沿用上次设定
+                                   *   注意: 弹窗允许把工作/休息时长选成 0 分, 故 arg0 / arg1 可能为 0,
+                                   *         中间层需要自行兜底 (建议回退 25 分 / 5 分) */
+    UI_ACTION_POMO_PAUSE,         /* 无参数 (arg0~arg2 传 0)                */
+    UI_ACTION_POMO_RESET,         /* 无参数 (arg0~arg2 传 0): 中止本轮并回到未开始 */
+    UI_ACTION_POMO_SKIP,          /* 无参数 (arg0~arg2 传 0): 跳到下一阶段   */
+    UI_ACTION_POMO_DISMISS,        /* 番茄钟提示: 用户确认收起 (arg0 = 预留, 传 0)      */
     UI_ACTION_SET_BRIGHTNESS,      /* arg0 = 0~100                           */
     UI_ACTION_TOGGLE_AUTO_BRIGHT,  /* arg0 = 0/1                             */
     UI_ACTION_TOGGLE_HOUR24,       /* arg0 = 0/1                             */
@@ -133,8 +257,11 @@ typedef struct {
     uint8_t  timer_mode;        /* 计时页模式 0=闹钟 1=倒计时 2=番茄钟 */
     uint32_t countdown_left_s;  /* 倒计时剩余秒              */
     bool     countdown_running; /* 倒计时是否运行中          */
+    uint32_t pomo_work_s;       /* 本次设定: 工作时长 (秒)    */
+    uint32_t pomo_rest_s;       /* 本次设定: 休息时长 (秒)    */
+    uint8_t  pomo_rounds;       /* 本次设定: 每轮总段数       */
     uint8_t  pomo_phase;        /* 0=工作 1=休息             */
-    uint8_t  pomo_round;        /* 已完成轮次                */
+    uint8_t  pomo_round;        /* 当前第几段 (1 起)          */
     uint32_t pomo_left_s;       /* 当前阶段剩余秒            */
     bool     pomo_running;
 } ui_state_t;
@@ -157,6 +284,30 @@ void ui_data_post_alert(const weather_alert_storage_t *al);
 void ui_data_post_env(const temp_sensor_data_t *env);  //环境（温湿度传感器）
 void ui_data_post_trend(const ui_trend_point_t *pts, uint8_t count);
 void ui_data_post_settings(const ui_settings_data_t *s);
+
+/* 倒数日同步 (一步到位, 与 ui_data_post_* 同风格的直接设置接口)
+ * -------------------------------------------------------------------------
+ * 固定两条, 参数顺序与页面格子一致: index 0 -> 左格, index 1 -> 右格。
+ * 每条按 repeat 字段决定重复方式 (每年 / 每月), 详见 ui_countdown_t 注释。
+ *
+ * 调用示例:
+ *     ui_countdown_t cd[UI_COUNTDOWN_MAX] = {
+ *         { { "生日" },   9, 25, UI_CD_REPEAT_YEARLY,  true },
+ *         { { "发薪日" }, 0, 15, UI_CD_REPEAT_MONTHLY, true },
+ *     };
+ *     ui_data_set_countdown(cd);
+ *
+ * 规则:
+ *   - items == NULL 表示"本次不更新" (界面保持原样)
+ *   - 传入空名称 / valid=false 的项, 该格显示占位 "--"
+ *   - 月/日越界会被内部置为无效项, 调用方无需预先校验
+ *   - 任意任务均可调用 (内部只有内存拷贝 + 置脏标记)
+ * ========================================================================= */
+void ui_data_set_countdown(const ui_countdown_t items[UI_COUNTDOWN_MAX]);
+
+/* 倒数日读取 (仅 LVGL 任务内部使用): 固定拷出两条, 与 set 对称。
+ * 界面据此算"还有几天"; 未设置过时两条均为 valid=false (显示占位)。 */
+void ui_data_get_countdown(ui_countdown_t out[UI_COUNTDOWN_MAX]);
 
 /* =======================================================================
  * ② 事件投递 (中间层 -> UI)
@@ -194,6 +345,7 @@ void ui_data_refresh_all(void);
 void ui_data_ui_set_page(uint8_t page, bool in_settings);
 void ui_data_ui_set_settings(uint8_t brightness, bool auto_bright, bool hour24, bool mute);
 void ui_data_ui_set_timer(uint8_t mode, uint32_t countdown_left_s, bool countdown_running,
+                          uint32_t pomo_work_s, uint32_t pomo_rest_s, uint8_t pomo_rounds,
                           uint8_t pomo_phase, uint8_t pomo_round, uint32_t pomo_left_s,
                           bool pomo_running);
 

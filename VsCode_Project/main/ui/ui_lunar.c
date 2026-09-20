@@ -99,6 +99,30 @@ static int32_t solar_to_day_number(int year, int month, int day)
 /* 农历 1900 年正月初一 对应的公历日序号 */
 #define LUNAR_BASE_DAY   solar_to_day_number(1900, 1, 31)
 
+/* 闰年判断 (公历规则: 4年一闰, 百年不闰, 400年再闰) */
+static bool is_leap_year(int y)
+{
+    return ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0));
+}
+
+/* 指定年/月的天数 (调用前需保证 month 已合法) */
+static uint8_t days_in_month(int year, int month)
+{
+    static const uint8_t d[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (month == 2 && is_leap_year(year)) return 29;
+    return d[month - 1];
+}
+
+/* 公历日期 -> 连续日序号 (对外暴露, 供倒数日计算使用)
+ * Hinnant 算法本身不校验"日是否在该月内", 故此处先做完整校验,
+ * 非法日期返回哨兵 LUNAR_DAYNUM_INVALID, 避免静默算出错误天数。 */
+int32_t lunar_solar_daynum(int year, int month, int day)
+{
+    if (month < 1 || month > 12)                     return LUNAR_DAYNUM_INVALID;
+    if (day   < 1 || day > days_in_month(year, month)) return LUNAR_DAYNUM_INVALID;
+    return solar_to_day_number(year, month, day);
+}
+
 /* ------------------------- 公开接口 ------------------------- */
 
 bool lunar_from_solar(int year, int month, int day, lunar_date_t *out)

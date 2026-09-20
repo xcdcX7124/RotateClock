@@ -1,17 +1,19 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-// #include "OLED.h"
 #include "wifista.h"
 #include "nvs_flash.h"
 #include "ntp.h"
 #include "weather.h"
 #include "weather_storage.h"
 #include "display.h"
+#include "brightness.h"
 #include "touch.h"
 #include "temp_sensor.h"
 #include "tilt_switch.h"
 #include "info_push.h"
+#include "Brightness_Sensor.h"
+#include "Buzzer.h"
 
 #include "lvgl.h"
 #include "lv_port_disp.h"
@@ -22,11 +24,14 @@
 
 uint8_t NTP_SyncStatus=0;  //定义NTP同步状态标志位
 uint8_t Weather_Update_Flag=1;
+uint8_t Push_info_Ticker=0;
 
 TaskHandle_t NTP_TimeSync_Handler;
 TaskHandle_t Weather_GetInfo_Handler;
 TaskHandle_t TempSensor_GetData_Handler;
 TaskHandle_t LVGL_Info_Push_Handler;
+TaskHandle_t Brightness_Ctrl_Handler;
+TaskHandle_t Buzzer_Alarm_Handler;
 
 weather_config_t Weather_config = {
         .api_key = "d0c616d3efbc44ac9b5c9b45a22058b2",  //配置和风天气的API KEY
@@ -37,9 +42,11 @@ weather_config_t Weather_config = {
 
 void Task_NTP_TimeSync(void *pvParameters);
 void Task_Weather_GetInfo(void *pvParameters);
-void TempSensor_GetData(void *pvParameters);
+void Task_TempSensor_GetData(void *pvParameters);
 void Task_Tilt_Test(void *pvParameters);
 void Task_LVGL_Info_Push(void *pvParameters);
+void Task_Brightness_Ctrl(void *pvParameters);
+void Task_Buzzer_Alarm(void *pvParameters);
 
 void app_main(void)
 {
@@ -55,10 +62,16 @@ void app_main(void)
     nvs_flash_init();
     WIFI_STA_Init();
     temp_sensor_init();
+    Brightness_Ctrl_Init();
+    Brightness_Sensor_Init();
+    Buzzer_Init();
+
     xTaskCreate((TaskFunction_t)Task_NTP_TimeSync,"NTP_TimeSync",3072,NULL,3,&NTP_TimeSync_Handler);
-    xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"Weather_GetInfo",6144,NULL,4,&Weather_GetInfo_Handler);
-    xTaskCreate((TaskFunction_t)TempSensor_GetData,"TempSensor_GetData",3072,NULL,3,&TempSensor_GetData_Handler);
     xTaskCreate((TaskFunction_t)Task_LVGL_Info_Push,"LVGL_Info_Push",3072,NULL,2,&LVGL_Info_Push_Handler);
+    xTaskCreate((TaskFunction_t)Task_TempSensor_GetData,"TempSensor_GetData",3072,NULL,3,&TempSensor_GetData_Handler);
+    xTaskCreate((TaskFunction_t)Task_Brightness_Ctrl,"Brightness_Ctrl",3072,NULL,3,&Brightness_Ctrl_Handler);
+    xTaskCreate((TaskFunction_t)Task_Buzzer_Alarm,"Buzzer_Alarm",3072,NULL,3,&Buzzer_Alarm_Handler);
+    xTaskCreate((TaskFunction_t)Task_Weather_GetInfo,"Weather_GetInfo",6144,NULL,4,&Weather_GetInfo_Handler);
     while (1)
     {
         ui_manager_task();  // UI 任务: 倾转切页 (内部 20ms 节流)
@@ -72,14 +85,23 @@ void app_main(void)
 
 void Task_LVGL_Info_Push(void *pvParameters){
     while(1){
-    Info_Push_Sync();
+    if(Push_info_Ticker<50){
+        Push_info_Ticker++;
+        Info_Get_Action();
+    }
+    else{
+        Push_info_Ticker=0;
+        
+        Info_Get_Action();
+        Info_Push_Sync();
 
-    if(Weather_Update_Flag>=1){
+        if(Weather_Update_Flag>=1){
         Weather_Update_Flag=0;
         Info_Push_Weather();
     }
+    }
     
-    vTaskDelay(pdMS_TO_TICKS(500));
+    vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -152,7 +174,7 @@ void Task_Weather_GetInfo(void *pvParameters){
 
 }
 
-void TempSensor_GetData(void *pvParameters){
+void Task_TempSensor_GetData(void *pvParameters){
     while (1){
         temp_sensor_store();
         // printf("%f,%f\n",Temp_Sensor_Data.temperature,Temp_Sensor_Data.humidity);
@@ -160,4 +182,44 @@ void TempSensor_GetData(void *pvParameters){
     }
 }
 
+void Task_Brightness_Ctrl(void *pvParameters){
+    while (1)
+    {
+        if (AutoBrightness_State == 0)
+        {
+            Brightness_duty_Set(Manual_Brightness);
+        }
+        else
+        {
+            Brightness_Sensor_Store();
+            if (Brightness_Sensor_Data.is_valid == true)
+            {
+                float b=(Brightness_Sensor_Data.lux/300*100);
+                if(b>=100)b=100;
+                if(b<=1)b=1;
+                Brightness_duty_Set(b);  
+                printf("Brightness:%f\n", b);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
 
+void Task_Buzzer_Alarm(void *pvParameters){
+    while (1)
+    {   
+        if(Buzzer_State==1){
+            if (Buzzer_Once == 1)
+            {
+                Buzzer_Once = 0;
+                Buzzer_Alarm();
+            }
+            if (Buzzer_Muti == 1)
+            {
+                Buzzer_Alarm();
+            }
+            
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}

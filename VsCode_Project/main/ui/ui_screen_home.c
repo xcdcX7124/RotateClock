@@ -23,6 +23,12 @@ static lv_obj_t *s_status = NULL;
 static lv_obj_t *s_lbl_h = NULL;
 static lv_obj_t *s_lbl_m = NULL;
 static lv_obj_t *s_lbl_s = NULL;
+static lv_obj_t *s_lbl_ap = NULL;    /* AM/PM 小标签 (仅 12 小时制可见) */
+
+/* 12/24 小时制 (由 ui_data 层下发; 默认 24 小时制, 与 ui_data.c 初值一致) */
+static bool      s_hour24 = true;
+static struct tm s_last_time;             /* 最近一次时间, 供切换制式时重刷 */
+static bool      s_has_time = false;
 
 /* 日期 / 倒数 */
 static lv_obj_t *s_lbl_date = NULL;
@@ -260,6 +266,15 @@ lv_obj_t *ui_screen_home_create(void)
     lv_label_set_long_mode(s_lbl_s, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_flex_grow(s_lbl_s, 0, 0);
 
+    /* AM/PM 小标签: 仅 12 小时制显示。
+     * 加 LV_OBJ_FLAG_FLOATING 让它完全不参与 flex 布局 (lv_flex.c 会跳过),
+     * 因此既不会挤动时间行、也不改变 time_box 的高度;
+     * 位置用对齐方式贴在卡片右上角, 与时间行同在一张卡片内。 */
+    s_lbl_ap = make_label(time_box, "PM", UI_FONT_NUM, UI_COL_SUB);
+    lv_obj_add_flag(s_lbl_ap, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(s_lbl_ap, LV_ALIGN_TOP_RIGHT, -8, 2);
+    lv_obj_add_flag(s_lbl_ap, LV_OBJ_FLAG_HIDDEN);   /* 默认 24 小时制: 隐藏 */
+
     /* 2) 日期框 */
     lv_obj_t *date_box = make_card(left);
     lv_obj_set_width(date_box, LV_PCT(100));
@@ -326,11 +341,32 @@ void ui_screen_home_update_time(const struct tm *t)
 {
     if (t == NULL) return;
 
-    /* 时间三段 (HH / MM / SS 等权重) */
+    /* 缓存时间: 切换 12/24 制式时据此重刷 (见 ui_screen_home_set_hour24) */
+    s_last_time = *t;
+    s_has_time  = true;
+
+    /* 时间三段 (HH / MM / SS 等权重)
+     *   24 小时制 -> 小时取 tm_hour, 隐藏 AM/PM
+     *   12 小时制 -> 小时换算为 1~12, 并显示 AM/PM 小标签
+     * 12 制的换算是标准 24->12: 0 点 = 12 AM, 12 点 = 12 PM,
+     * 其余 13~23 点减去 12 */
+    int hh = t->tm_hour;
+    if (!s_hour24) {
+        hh = t->tm_hour % 12;
+        if (hh == 0) hh = 12;
+    }
+
     char buf[16];      /* 需容纳 %02d 的最坏输出(11 字节) */
-    snprintf(buf, sizeof(buf), "%02d", t->tm_hour); label_set_if_diff(s_lbl_h, buf);
+    snprintf(buf, sizeof(buf), "%02d", hh);         label_set_if_diff(s_lbl_h, buf);
     snprintf(buf, sizeof(buf), "%02d", t->tm_min);  label_set_if_diff(s_lbl_m, buf);
     snprintf(buf, sizeof(buf), "%02d", t->tm_sec);  label_set_if_diff(s_lbl_s, buf);
+
+    /* AM/PM 小标签: 仅 12 小时制显示 (FLOATING, 不占布局空间) */
+    if (s_lbl_ap != NULL) {
+        label_set_if_diff(s_lbl_ap, (t->tm_hour < 12) ? "AM" : "PM");
+        if (s_hour24) lv_obj_add_flag(s_lbl_ap, LV_OBJ_FLAG_HIDDEN);
+        else          lv_obj_clear_flag(s_lbl_ap, LV_OBJ_FLAG_HIDDEN);
+    }
 
     /* 日期行: "9月13日 周日" */
     static const char *const wd[7] = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
@@ -359,6 +395,17 @@ void ui_screen_home_update_time(const struct tm *t)
     } else {
         label_set_if_diff(s_lbl_count, HOME_PLACEHOLDER);
     }
+}
+
+/* 设置 12/24 小时制 (供 ui_data 层在设置变化时下发)
+ *   hour24 : true = 24 小时制, false = 12 小时制
+ * 制式变化时用缓存的时间立即重刷一次 (数字与 AM/PM 一并更新);
+ * 时间尚未就绪(未收到过 tm)时只记录设置, 等 update_time 首次调用时生效。 */
+void ui_screen_home_set_hour24(bool hour24)
+{
+    if (s_hour24 == hour24) return;
+    s_hour24 = hour24;
+    if (s_has_time) ui_screen_home_update_time(&s_last_time);
 }
 
 /* ------------------------- 数据更新: 天气 ------------------------- */

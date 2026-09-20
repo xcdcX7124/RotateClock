@@ -1,7 +1,12 @@
 #include "ui_screen_calendar.h"
 #include "ui_theme.h"
+#include "ui_status_bar.h"
 #include "ui_calendar_marks.h"
+#include "ui_lunar.h"
 #include "ui_screen_timer.h"
+
+#include <stdio.h>
+#include <string.h>
 
 /* =========================================================================
  * 日历页 (竖屏 240x320, 0° 旋转)
@@ -9,6 +14,8 @@
  *       -> 节假日行(2 列暗蓝卡, 紧贴下方) -> 倒数行(2 列普通卡)
  * 节日标记: 今天=节日则第一格 "今日 / 中秋"; 否则 "距中秋 / 11天"
  * ========================================================================= */
+
+#define CAL_PLACEHOLDER  "--"
 
 /* ------------------------- 私有句柄 (接入真实时间后复用) ------------------------- */
 static lv_obj_t *s_lbl_month = NULL;   /* "2026年 9月" */
@@ -19,6 +26,12 @@ static lv_obj_t *s_h1_title  = NULL;   /* 节假日卡1 标题 */
 static lv_obj_t *s_h1_value  = NULL;   /* 节假日卡1 数值 */
 static lv_obj_t *s_h2_title  = NULL;   /* 节假日卡2 标题 */
 static lv_obj_t *s_h2_value  = NULL;   /* 节假日卡2 数值 */
+
+/* 倒数卡 (2 格): 标题 + 数字 (单位固定为"天", 无需句柄) */
+static lv_obj_t *s_c1_title = NULL;
+static lv_obj_t *s_c1_num   = NULL;
+static lv_obj_t *s_c2_title = NULL;
+static lv_obj_t *s_c2_num   = NULL;
 
 /* ------------------------- 小工具 ------------------------- */
 static lv_obj_t *make_container(lv_obj_t *parent)
@@ -47,32 +60,15 @@ static lv_obj_t *make_card(lv_obj_t *parent)
     return card;
 }
 
-/* ------------------------- 状态栏: 时间 + 同步 (与其他页同款) ------------------------- */
-static void build_status(lv_obj_t *parent)
+/* ------------------------- 内部工具 ------------------------- */
+/* 文本差异更新 (避免无变化时触发控件失效重绘) */
+static void label_set_if_diff(lv_obj_t *lbl, const char *text)
 {
-    lv_obj_t *status = make_container(parent);
-    lv_obj_set_width(status, LV_PCT(100));
-    lv_obj_set_height(status, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(status, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    make_label(status, "21:47:08", UI_FONT_NUM, UI_COL_TEXT);
-
-    lv_obj_t *sync = make_container(status);
-    lv_obj_set_width(sync, LV_SIZE_CONTENT);
-    lv_obj_set_height(sync, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(sync, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(sync, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(sync, 4, 0);
-
-    lv_obj_t *dot = lv_obj_create(sync);
-    lv_obj_remove_style_all(dot);
-    lv_obj_set_size(dot, 7, 7);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, UI_COL_GOOD, 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-
-    make_label(sync, "已同步", UI_FONT_CJK, UI_COL_DIM);
+    if (lbl == NULL || text == NULL) return;
+    const char *cur = lv_label_get_text(lbl);
+    if (cur == NULL || strcmp(cur, text) != 0) {
+        lv_label_set_text(lbl, text);
+    }
 }
 
 /* ------------------------- 节假日卡 (暗蓝底 + 亮蓝字, 两行) ------------------------- */
@@ -95,8 +91,9 @@ static lv_obj_t *holiday_card(lv_obj_t *parent, const char *title, const char *v
     return card;
 }
 
-/* ------------------------- 倒数小卡 (数字 + 单位) ------------------------- */
-static lv_obj_t *mini_card(lv_obj_t *parent, const char *title, const char *num, const char *unit)
+/* ------------------------- 倒数小卡 (标题 + 数字 + 单位, 句柄回传) ------------------------- */
+static lv_obj_t *mini_card(lv_obj_t *parent, const char *title, const char *num, const char *unit,
+                           lv_obj_t **title_out, lv_obj_t **num_out)
 {
     lv_obj_t *card = make_card(parent);
     lv_obj_set_style_pad_top(card, 5, 0);
@@ -107,7 +104,8 @@ static lv_obj_t *mini_card(lv_obj_t *parent, const char *title, const char *num,
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(card, 2, 0);
 
-    make_label(card, title, UI_FONT_CJK, UI_COL_DIM);
+    lv_obj_t *t = make_label(card, title, UI_FONT_CJK, UI_COL_DIM);
+    if (title_out != NULL) *title_out = t;
 
     lv_obj_t *vr = make_container(card);
     lv_obj_set_width(vr, LV_SIZE_CONTENT);
@@ -115,7 +113,8 @@ static lv_obj_t *mini_card(lv_obj_t *parent, const char *title, const char *num,
     lv_obj_set_flex_flow(vr, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(vr, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(vr, 3, 0);
-    make_label(vr, num,  UI_FONT_MID, UI_COL_TEXT);
+    lv_obj_t *n = make_label(vr, num,  UI_FONT_MID, UI_COL_TEXT);
+    if (num_out != NULL) *num_out = n;
     make_label(vr, unit, UI_FONT_CJK, UI_COL_DIM);
     return card;
 }
@@ -137,7 +136,8 @@ static lv_obj_t *build_calendar_pane(lv_obj_t *parent)
     lv_obj_set_style_pad_bottom(parent, 14, 0);
     lv_obj_set_style_pad_row(parent, 4, 0);
 
-    build_status(parent);
+    /* 状态栏: 时间 + 同步 (共享组件, 由 ui_data 层统一刷新) */
+    ui_status_bar_create(parent, UI_SB_LEFT_TIME);
 
     /* ---------- 中间主体: 月份 + 日期卡(吃满剩余高度) ---------- */
     lv_obj_t *main = make_container(parent);
@@ -161,7 +161,7 @@ static lv_obj_t *build_calendar_pane(lv_obj_t *parent)
     lv_obj_set_style_pad_row(date_card, 6, 0);
 
     /* 卡内顶部: 年 + 月 */
-    s_lbl_month = make_label(date_card, "2026年 9月", UI_FONT_CJK_L, UI_COL_SUB);  /* 16px (字库已补日历字) */
+    s_lbl_month = make_label(date_card, CAL_PLACEHOLDER, UI_FONT_CJK_L, UI_COL_SUB);  /* 16px */
 
     /* 卡内主体: 大字日期, 在剩余空间内垂直居中 (去掉字距假粗, 恢复原样) */
     lv_obj_t *core = make_container(date_card);
@@ -170,13 +170,13 @@ static lv_obj_t *build_calendar_pane(lv_obj_t *parent)
     lv_obj_set_flex_flow(core, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(core, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    s_lbl_day = make_label(core, "14", UI_FONT_GIANT, UI_COL_TEXT);
+    s_lbl_day = make_label(core, CAL_PLACEHOLDER, UI_FONT_GIANT, UI_COL_TEXT);
 
     /* 星期: 移到农历正上方, 紧贴农历 */
-    s_lbl_week = make_label(date_card, "星期一", UI_FONT_CJK_L, UI_COL_SUB);  /* 16px */
+    s_lbl_week = make_label(date_card, CAL_PLACEHOLDER, UI_FONT_CJK_L, UI_COL_SUB);  /* 16px */
 
     /* 农历: 卡内底部 */
-    s_lbl_lunar = make_label(date_card, "八月廿三", UI_FONT_CJK_L, UI_COL_DIM);  /* 16px */
+    s_lbl_lunar = make_label(date_card, CAL_PLACEHOLDER, UI_FONT_CJK_L, UI_COL_DIM);  /* 16px */
 
     /* ---------- 节假日行 (2 列暗蓝卡, 紧贴倒数行) ---------- */
     lv_obj_t *holi_row = make_container(parent);
@@ -187,39 +187,11 @@ static lv_obj_t *build_calendar_pane(lv_obj_t *parent)
     static lv_coord_t h_rows[] = {44, LV_GRID_TEMPLATE_LAST};
     lv_obj_set_grid_dsc_array(holi_row, h_cols, h_rows);
 
-    /* 演示日期 2026-09-14 -> 距中秋 11天 / 距国庆 17天 */
-    cal_holiday_item_t marks[2];
-    uint8_t n = cal_marks_get(9, 14, marks);
-
-    char t1[16], v1[16], t2[16], v2[16];
-    if (n >= 1) {
-        if (marks[0].days_until == 0) {
-            lv_snprintf(t1, sizeof(t1), "今日");
-            lv_snprintf(v1, sizeof(v1), "%s", marks[0].name);
-        }
-        else {
-            lv_snprintf(t1, sizeof(t1), "距%s", marks[0].name);
-            lv_snprintf(v1, sizeof(v1), "%d天", (int)marks[0].days_until);
-        }
-        lv_obj_t *h1 = holiday_card(holi_row, t1, v1, &s_h1_title, &s_h1_value);
-        lv_obj_set_grid_cell(h1, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
-    }
-    if (n >= 2) {
-        if (marks[1].days_until == 0) {
-            lv_snprintf(t2, sizeof(t2), "今日");
-            lv_snprintf(v2, sizeof(v2), "%s", marks[1].name);
-        }
-        else {
-            lv_snprintf(t2, sizeof(t2), "距%s", marks[1].name);
-            lv_snprintf(v2, sizeof(v2), "%d天", (int)marks[1].days_until);
-        }
-        lv_obj_t *h2 = holiday_card(holi_row, t2, v2, &s_h2_title, &s_h2_value);
-        lv_obj_set_grid_cell(h2, LV_GRID_ALIGN_STRETCH, 1, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
-    }
-    if (n == 0) { /* 不会发生, 防御 */
-        lv_obj_t *h1 = lv_obj_create(holi_row);
-        lv_obj_add_flag(h1, LV_OBJ_FLAG_HIDDEN);
-    }
+    /* 两格节日卡: 内容由 ui_screen_calendar_update() 按当天日期填充 */
+    lv_obj_t *h1 = holiday_card(holi_row, CAL_PLACEHOLDER, CAL_PLACEHOLDER, &s_h1_title, &s_h1_value);
+    lv_obj_set_grid_cell(h1, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
+    lv_obj_t *h2 = holiday_card(holi_row, CAL_PLACEHOLDER, CAL_PLACEHOLDER, &s_h2_title, &s_h2_value);
+    lv_obj_set_grid_cell(h2, LV_GRID_ALIGN_STRETCH, 1, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
 
     /* ---------- 倒数行 (2 列普通卡) ---------- */
     lv_obj_t *card_row = make_container(parent);
@@ -230,9 +202,12 @@ static lv_obj_t *build_calendar_pane(lv_obj_t *parent)
     static lv_coord_t c_rows[] = {44, LV_GRID_TEMPLATE_LAST};
     lv_obj_set_grid_dsc_array(card_row, c_cols, c_rows);
 
-    lv_obj_t *c1 = mini_card(card_row, "距生日",   "32", "天");
+    /* 内容由 ui_screen_calendar_update() 依据倒数日数据填充 */
+    lv_obj_t *c1 = mini_card(card_row, CAL_PLACEHOLDER, CAL_PLACEHOLDER, "天",
+                             &s_c1_title, &s_c1_num);
     lv_obj_set_grid_cell(c1, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
-    lv_obj_t *c2 = mini_card(card_row, "距发薪日", "5",  "天");
+    lv_obj_t *c2 = mini_card(card_row, CAL_PLACEHOLDER, CAL_PLACEHOLDER, "天",
+                             &s_c2_title, &s_c2_num);
     lv_obj_set_grid_cell(c2, LV_GRID_ALIGN_STRETCH, 1, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
 
     return parent;
@@ -293,6 +268,7 @@ lv_obj_t *ui_screen_calendar_create(void)
     lv_obj_set_pos(vcont, 0, 0);
     lv_obj_set_scroll_dir(vcont, LV_DIR_VER);
     lv_obj_set_scroll_snap_y(vcont, LV_SCROLL_SNAP_START);
+    lv_obj_clear_flag(vcont, LV_OBJ_FLAG_SCROLL_MOMENTUM | LV_OBJ_FLAG_SCROLL_ELASTIC);   /* 去甩动惯性/弹性: 松手即停 */
     lv_obj_set_scrollbar_mode(vcont, LV_SCROLLBAR_MODE_OFF);
     s_vcont = vcont;
     lv_obj_add_event_cb(vcont, on_vscroll_end, LV_EVENT_SCROLL_END, NULL);
@@ -324,13 +300,140 @@ void ui_screen_calendar_restore_sub(void)
     lv_obj_scroll_to_y(s_vcont, (lv_coord_t)s_sub * 320, LV_ANIM_OFF);
     update_dots();
 }
-/* ------------------------- 数据刷新入口 (暂为空实现) ------------------------- */
-void ui_screen_calendar_update_data(lv_obj_t *scr)
+/* ------------------------- 数据更新 ------------------------- */
+/* 用本地时间刷新: 年月 / 大字日期 / 星期 / 农历 / 节假日两卡 */
+void ui_screen_calendar_update(const struct tm *t)
 {
-    (void)scr;
-    /* TODO(数据接入): 用本地时间刷新 月份/大字日期/星期/农历,
-     * 并用 cal_marks_get() 重算节假日两卡 (今天=节日 -> 标题"今日"/值"名称");
-     * 周末时 s_lbl_week 置 UI_COL_HOLIDAY
-     */
+    if (t == NULL) return;
+
+    const int year  = t->tm_year + 1900;
+    const int month = t->tm_mon + 1;
+    const int day   = t->tm_mday;
+    int wday = t->tm_wday;
+    if (wday < 0 || wday > 6) wday = 0;
+
+    char buf[64];
+    char vt[32];      /* 供节假日卡与倒数卡复用 */
+
+    /* ---- 1) 年月: "2026年 9月" ---- */
+    snprintf(buf, sizeof(buf), "%d年 %d月", year, month);
+    label_set_if_diff(s_lbl_month, buf);
+
+    /* ---- 2) 大字日期 ---- */
+    snprintf(buf, sizeof(buf), "%d", day);
+    label_set_if_diff(s_lbl_day, buf);
+
+    /* ---- 3) 星期 (周末置红) ---- */
+    static const char *const wd[7] = { "星期日", "星期一", "星期二", "星期三",
+                                       "星期四", "星期五", "星期六" };
+    label_set_if_diff(s_lbl_week, wd[wday]);
+    lv_obj_set_style_text_color(s_lbl_week,
+                                (wday == 0 || wday == 6) ? UI_COL_HOLIDAY : UI_COL_SUB, 0);
+
+    /* ---- 4) 农历 (查表换算, 超出 1900~2100 时显示占位) ---- */
+    lunar_date_t ld;
+    if (lunar_from_solar(year, month, day, &ld) && ld.valid) {
+        lunar_format(&ld, buf, sizeof(buf));
+        label_set_if_diff(s_lbl_lunar, buf);
+    } else {
+        label_set_if_diff(s_lbl_lunar, CAL_PLACEHOLDER);
+    }
+
+    /* ---- 5) 节假日两卡: 复用 cal_marks_get (含"今日=节日"与跨年顺延) ---- */
+    cal_holiday_item_t marks[2];
+    uint8_t n = cal_marks_get((uint8_t)month, (uint8_t)day, marks);
+
+    /* 第 1 格 */
+    if (n >= 1) {
+        if (marks[0].days_until == 0U) {
+            snprintf(vt, sizeof(vt), "今日");
+            label_set_if_diff(s_h1_title, vt);
+            label_set_if_diff(s_h1_value, marks[0].name);
+        } else {
+            snprintf(vt, sizeof(vt), "距%s", marks[0].name);
+            label_set_if_diff(s_h1_title, vt);
+            snprintf(vt, sizeof(vt), "%d天", (int)marks[0].days_until);
+            label_set_if_diff(s_h1_value, vt);
+        }
+    } else {
+        label_set_if_diff(s_h1_title, CAL_PLACEHOLDER);
+        label_set_if_diff(s_h1_value, CAL_PLACEHOLDER);
+    }
+
+    /* 第 2 格 */
+    if (n >= 2) {
+        if (marks[1].days_until == 0U) {
+            snprintf(vt, sizeof(vt), "今日");
+            label_set_if_diff(s_h2_title, vt);
+            label_set_if_diff(s_h2_value, marks[1].name);
+        } else {
+            snprintf(vt, sizeof(vt), "距%s", marks[1].name);
+            label_set_if_diff(s_h2_title, vt);
+            snprintf(vt, sizeof(vt), "%d天", (int)marks[1].days_until);
+            label_set_if_diff(s_h2_value, vt);
+        }
+    } else {
+        label_set_if_diff(s_h2_title, CAL_PLACEHOLDER);
+        label_set_if_diff(s_h2_value, CAL_PLACEHOLDER);
+    }
+
+    /* ---- 6) 倒数卡: 按重复模式算出距今天数 ----
+     *   UI_CD_REPEAT_YEARLY  : 今年已过 -> 顺延到明年
+     *   UI_CD_REPEAT_MONTHLY : 本月已过 -> 顺延到下月 (自动跨年)      */
+    ui_countdown_t cd[UI_COUNTDOWN_MAX];
+    ui_data_get_countdown(cd);
+
+    lv_obj_t *ct[UI_COUNTDOWN_MAX] = { s_c1_title, s_c2_title };
+    lv_obj_t *cv[UI_COUNTDOWN_MAX] = { s_c1_num,   s_c2_num   };
+
+    const int32_t today = lunar_solar_daynum(year, month, day);
+
+    for (uint8_t i = 0; i < UI_COUNTDOWN_MAX; i++) {
+        /* 默认占位; 下面算出结果再覆盖 */
+        const char *title = CAL_PLACEHOLDER;
+        const char *value = CAL_PLACEHOLDER;
+        char  vbuf[16];
+
+        if (cd[i].valid && today != LUNAR_DAYNUM_INVALID) {
+            int32_t tgt = LUNAR_DAYNUM_INVALID;
+
+            if (cd[i].repeat == UI_CD_REPEAT_MONTHLY) {
+                /* --- 每月重复: 本月该日 -> 已过则下月 --- */
+                tgt = lunar_solar_daynum(year, month, cd[i].day);
+                if (tgt == LUNAR_DAYNUM_INVALID) {
+                    /* 本月没有该日 (如 31 号遇小月), 顺延到下个月再试 */
+                    int ny = year, nm = month + 1;
+                    if (nm > 12) { nm = 1; ny++; }
+                    tgt = lunar_solar_daynum(ny, nm, cd[i].day);
+                }
+                if (tgt != LUNAR_DAYNUM_INVALID && tgt < today) {
+                    int ny = year, nm = month + 1;
+                    if (nm > 12) { nm = 1; ny++; }
+                    tgt = lunar_solar_daynum(ny, nm, cd[i].day);
+                }
+            } else {
+                /* --- 每年重复: 今年该日 -> 已过则明年 --- */
+                tgt = lunar_solar_daynum(year, cd[i].month, cd[i].day);
+                if (tgt != LUNAR_DAYNUM_INVALID && tgt < today) {
+                    tgt = lunar_solar_daynum(year + 1, cd[i].month, cd[i].day);
+                }
+            }
+
+            /* 日期在对应周期里不存在 (如平年的 2/29) -> 保持占位 */
+            if (tgt != LUNAR_DAYNUM_INVALID) {
+                const int32_t days = tgt - today;
+                title = cd[i].label[0] ? cd[i].label : CAL_PLACEHOLDER;
+                if (days == 0) {
+                    value = "今天";
+                } else {
+                    snprintf(vbuf, sizeof(vbuf), "%d", (int)days);
+                    value = vbuf;
+                }
+            }
+        }
+
+        label_set_if_diff(ct[i], title);
+        label_set_if_diff(cv[i], value);
+    }
 }
 

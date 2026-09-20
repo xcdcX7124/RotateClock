@@ -36,6 +36,17 @@ bool lunar_from_solar(int year, int month, int day, lunar_date_t *out);
  * buf 建议 >= 24 字节 */
 void lunar_format(const lunar_date_t *ld, char *buf, uint32_t buf_size);
 
+/* 公历日期 -> 连续日序号 (供"两个公历日期相差几天"计算)
+ * 内部用 Howard Hinnant days_from_civil 整数算法 (无时区/闰秒依赖),
+ * 与 Python 的 date.toordinal() 等价。相同日期返回相同值, 差值为天数差。
+ * 例: 求 N 天后 = lunar_solar_daynum(...) 相减即可
+ *
+ * 参数非法时返回 LUNAR_DAYNUM_INVALID 作为哨兵 (区分于合法的 0):
+ *   - 月份不在 1~12
+ *   - 日不在该月的实际天数内 (含闰年判断, 如平年 2/29 视为非法) */
+#define LUNAR_DAYNUM_INVALID  INT32_MIN
+int32_t lunar_solar_daynum(int year, int month, int day);
+
 #ifdef __cplusplus
 }
 #endif

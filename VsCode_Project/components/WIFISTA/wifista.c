@@ -1,7 +1,9 @@
 #include "wifista.h"
 #include "esp_wifi.h"
+#include "string.h"
 
 uint8_t WIFI_Status=0;
+char IP_adr[16]={0};
 
 void WIFI_Event_Handler(void* event_handler_arg,esp_event_base_t event_base,int32_t event_id,void* event_data){
 
@@ -20,6 +22,7 @@ void WIFI_Event_Handler(void* event_handler_arg,esp_event_base_t event_base,int3
     else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
         printf("Got IP:" IPSTR "\n", IP2STR(&event->ip_info.ip));
+        esp_ip4addr_ntoa(&event->ip_info.ip, IP_adr, sizeof(IP_adr));
         WIFI_Status++;
     }
 

@@ -6,6 +6,7 @@
 #include "ui_screen_env.h"
 #include "ui_screen_calendar.h"
 #include "ui_screen_settings.h"
+#include "ui_screen_alert.h"
 #include "ui_orientation.h"
 #include "tilt_switch.h"
 
@@ -49,6 +50,7 @@ void ui_manager_switch_to(uint8_t page)
 void ui_manager_init(void)
 {
     ui_theme_init();
+    ui_alert_init();   /* 提示层 (闹钟/倒计时/番茄钟响铃全屏提示, 默认隐藏) */
     TILT_GPIO_Init();   /* 倾倒开关初始化 (未接线时不会产生切换, 无副作用) */
 
     s_pages[0] = ui_screen_home_create();
@@ -71,6 +73,9 @@ void ui_manager_task(void)
     static uint8_t step = 0;
     if (++step < TILT_POLL_STEP) return;
     step = 0;
+
+    /* 提示层显示期间屏蔽切页手势 (响铃提示为模态, 翻转不打断) */
+    if (ui_alert_is_visible()) return;
 
     TILT_Update();
     if (!TILT_StateChanged()) return;

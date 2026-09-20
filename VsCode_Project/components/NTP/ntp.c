@@ -1,7 +1,6 @@
 #include "ntp.h"
 #include <time.h>
 #include "esp_sntp.h"
-#include "OLED.h"
 
 time_t timer;
 struct tm * local_time;

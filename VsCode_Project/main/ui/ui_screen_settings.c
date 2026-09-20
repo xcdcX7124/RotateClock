@@ -1,13 +1,23 @@
 #include "ui_screen_settings.h"
 #include "ui_theme.h"
+#include "ui_status_bar.h"
+
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
 
 /* =========================================================================
  * 设置页实现 (见 ui_screen_settings.h)
  * 布局 (320x240):
- *   状态栏(时间+同步) -> 双列卡片(左: 亮度/自动亮度/24小时制,
+ *   状态栏(共享组件: 时间+同步) -> 双列卡片(左: 亮度/自动亮度/24小时制,
  *                             右: 静音模式/天气刷新/WiFi连接)
- *   -> 关于行 -> 底部旋转提示
+ *   -> 关于行(版本 + IP) -> 底部旋转提示
  * 注意: 所有普通 lv_obj 一律显式设置尺寸 (LVGL 默认 130x130, 防失控)
+ *
+ * 数据接入:
+ *   - 显示值由 ui_data 层在 LVGL 任务中调用 ui_screen_settings_update() 下发
+ *   - 用户操作经 ui_data_post_action() 沿既有操作通道回传中间层
+ *   - 页面本地不保存权威状态, 控件最终显示以中间层投递的快照为准
  * ========================================================================= */
 
 /* ------------------------- 布局常量 ------------------------- */
@@ -15,7 +25,29 @@
 #define SET_CARD_H  136     /* 卡片高: 3行*34 + 2*行距7 + 2*内边距8 */
 #define SET_CARD_W  148     /* 卡片宽 */
 
+/* ------------------------- 控件句柄 (供 update 定向刷新) ------------------------- */
+static lv_obj_t *s_bright_sl   = NULL;   /* 亮度滑条         */
+static lv_obj_t *s_bright_val  = NULL;   /* 亮度百分比文字   */
+static lv_obj_t *s_sw_auto     = NULL;   /* 自动亮度开关     */
+static lv_obj_t *s_sw_hour24   = NULL;   /* 24 小时制开关    */
+static lv_obj_t *s_sw_mute     = NULL;   /* 静音模式开关     */
+static lv_obj_t *s_weather_val = NULL;   /* 天气刷新周期文字 */
+static lv_obj_t *s_wifi_dot    = NULL;   /* WiFi 状态圆点    */
+static lv_obj_t *s_wifi_txt    = NULL;   /* WiFi 状态文字    */
+static lv_obj_t *s_about_lbl   = NULL;   /* 关于行(版本/IP)  */
+static bool      s_guard       = false;  /* 程序化改控件时屏蔽回调 */
+
 /* ------------------------- 小工具 ------------------------- */
+/* 文本差异更新: 内容相同则跳过 (lv_label_set_text 会触发控件失效重绘) */
+static void label_set_if_diff(lv_obj_t *lbl, const char *text)
+{
+    if (lbl == NULL || text == NULL) return;
+    const char *cur = lv_label_get_text(lbl);
+    if (cur == NULL || strcmp(cur, text) != 0) {
+        lv_label_set_text(lbl, text);
+    }
+}
+
 static lv_obj_t *make_container(lv_obj_t *parent)
 {
     lv_obj_t *o = lv_obj_create(parent);
@@ -42,7 +74,7 @@ static lv_obj_t *make_card(lv_obj_t *parent)
     return card;
 }
 
-/* 小圆点 (同步状态/WiFi 状态) */
+/* 小圆点 (WiFi 状态) */
 static lv_obj_t *make_dot(lv_obj_t *parent, lv_color_t color)
 {
     lv_obj_t *d = lv_obj_create(parent);
@@ -64,27 +96,7 @@ static lv_obj_t *make_vspacer(lv_obj_t *parent, lv_coord_t h)
     return sp;
 }
 
-/* ------------------------- 状态栏: 时间 + 同步 (与其他页同款) ------------------------- */
-static void build_status(lv_obj_t *parent)
-{
-    lv_obj_t *status = make_container(parent);
-    lv_obj_set_size(status, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(status, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    make_label(status, "21:47", UI_FONT_NUM, UI_COL_TEXT);
-
-    lv_obj_t *sync = make_container(status);
-    lv_obj_set_size(sync, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(sync, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(sync, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(sync, 4, 0);
-
-    make_dot(sync, UI_COL_GOOD);
-    make_label(sync, "已同步", UI_FONT_CJK, UI_COL_DIM);
-}
-
-/* ------------------------- 开关控件 (占位, 不接功能) ------------------------- */
+/* ------------------------- 开关控件 ------------------------- */
 static lv_obj_t *make_switch(lv_obj_t *parent, bool checked)
 {
     lv_obj_t *sw = lv_switch_create(parent);
@@ -108,6 +120,16 @@ static lv_obj_t *make_switch(lv_obj_t *parent, bool checked)
     return sw;
 }
 
+/* 程序化同步开关状态 (guard 屏蔽回调, 避免被当成用户操作) */
+static void set_switch_state(lv_obj_t *sw, bool on)
+{
+    if (sw == NULL) return;
+    s_guard = true;
+    if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    else    lv_obj_clear_state(sw, LV_STATE_CHECKED);
+    s_guard = false;
+}
+
 /* ------------------------- 通用行容器 (显式尺寸, 主轴两端分布) ------------------------- */
 static lv_obj_t *make_setting_row(lv_obj_t *parent)
 {
@@ -120,16 +142,72 @@ static lv_obj_t *make_setting_row(lv_obj_t *parent)
     return row;
 }
 
+/* ------------------------- 用户操作 (UI -> 中间层) -------------------------
+ * 与计时页同一约定: 界面只表达意图, 落地由中间层 poll action 后处理。
+ * ------------------------------------------------------------------------- */
+
+/* 把当前控件值写入 UI 状态镜像 (ui_data.h 定义的"前端页面 -> UI 状态镜像"通道),
+ * 供中间层用 ui_data_get_ui_state() 回读。与计时页 mirror_timer_state() 同一做法。
+ * 说明: 只反映"用户在界面上的最新选择", 不代表中间层已落库;
+ *       中间层若要反过来改界面, 走 ui_data_post_settings()。 */
+static void mirror_settings(void)
+{
+    const uint8_t brightness = (s_bright_sl != NULL)
+                             ? (uint8_t)lv_slider_get_value(s_bright_sl) : 0U;
+    const bool auto_bright = (s_sw_auto   != NULL) && lv_obj_has_state(s_sw_auto,   LV_STATE_CHECKED);
+    const bool hour24      = (s_sw_hour24 != NULL) && lv_obj_has_state(s_sw_hour24, LV_STATE_CHECKED);
+    const bool mute        = (s_sw_mute   != NULL) && lv_obj_has_state(s_sw_mute,   LV_STATE_CHECKED);
+    ui_data_ui_set_settings(brightness, auto_bright, hour24, mute);
+}
+
+/* 开关切换: 回传目标状态 (0/1); user_data = 对应的 ui_action_type_t */
+static void on_switch_changed(lv_event_t *e)
+{
+    if (s_guard) return;
+    lv_obj_t *sw = lv_event_get_target(e);
+    if (sw == NULL) return;
+    ui_action_type_t act = (ui_action_type_t)(intptr_t)lv_event_get_user_data(e);
+    if (act == UI_ACTION_NONE) return;
+    const bool on = lv_obj_has_state(sw, LV_STATE_CHECKED) ? true : false;
+    mirror_settings();                       /* 本地镜像即时更新, 供中间层回读 */
+    ui_data_post_action(act, on ? 1 : 0, 0, 0);
+}
+
+/* 亮度: 拖动过程只更新本地百分比文字, 松手时才回传动作
+ * (拖动会连续产生 VALUE_CHANGED, 逐条发送会打满 8 深的动作队列) */
+static void on_bright_changed(lv_event_t *e)
+{
+    if (s_guard) return;
+    lv_obj_t *sl = lv_event_get_target(e);
+    if (sl == NULL || s_bright_val == NULL) return;
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%d%%", (int)lv_slider_get_value(sl));
+    label_set_if_diff(s_bright_val, buf);
+}
+
+static void on_bright_released(lv_event_t *e)
+{
+    if (s_guard) return;
+    lv_obj_t *sl = lv_event_get_target(e);
+    if (sl == NULL) return;
+    mirror_settings();                       /* 本地镜像即时更新, 供中间层回读 */
+    ui_data_post_action(UI_ACTION_SET_BRIGHTNESS, (int32_t)lv_slider_get_value(sl), 0, 0);
+}
+
+/* ------------------------- 各设置行 ------------------------- */
+
 /* 开关行: 标题(左) + 开关(右) */
-static void switch_row(lv_obj_t *parent, const char *title, bool checked)
+static void switch_row(lv_obj_t *parent, const char *title, ui_action_type_t act, lv_obj_t **out)
 {
     lv_obj_t *row = make_setting_row(parent);
     make_label(row, title, UI_FONT_CJK, UI_COL_TEXT);
-    make_switch(row, checked);
+    lv_obj_t *sw = make_switch(row, false);
+    lv_obj_add_event_cb(sw, on_switch_changed, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)act);
+    if (out != NULL) *out = sw;
 }
 
-/* 亮度行: 标题 + 滑条 + 百分比 */
-static void brightness_row(lv_obj_t *parent, uint8_t value)
+/* 亮度行: 标题 + 滑条 + 百分比 (初值为占位, 等中间层下发真实值) */
+static void brightness_row(lv_obj_t *parent)
 {
     lv_obj_t *row = make_setting_row(parent);
     make_label(row, "亮度", UI_FONT_CJK, UI_COL_TEXT);
@@ -137,7 +215,7 @@ static void brightness_row(lv_obj_t *parent, uint8_t value)
     lv_obj_t *sl = lv_slider_create(row);
     lv_obj_set_size(sl, 68, 14);
     lv_slider_set_range(sl, 0, 100);
-    lv_slider_set_value(sl, value, LV_ANIM_OFF);
+    lv_slider_set_value(sl, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(sl, lv_color_hex(0x3A3F45), LV_PART_MAIN);
     lv_obj_set_style_radius(sl, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -146,12 +224,22 @@ static void brightness_row(lv_obj_t *parent, uint8_t value)
     lv_obj_set_style_bg_color(sl, UI_COL_TEXT, LV_PART_KNOB);
     lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_KNOB);
 
-    char buf[8];
-    lv_snprintf(buf, sizeof(buf), "%d%%", value);
-    make_label(row, buf, UI_FONT_NUM, UI_COL_SUB);
+    lv_obj_add_event_cb(sl, on_bright_changed,  LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, on_bright_released, LV_EVENT_RELEASED,      NULL);
+
+    s_bright_sl  = sl;
+    s_bright_val = make_label(row, "--", UI_FONT_NUM, UI_COL_SUB);
 }
 
-/* WiFi 行: "WiFi" + 绿点 + "已连接" */
+/* 天气刷新行: 周期是"分钟数"而非开关, 故用文字呈现真实值 */
+static void weather_row(lv_obj_t *parent)
+{
+    lv_obj_t *row = make_setting_row(parent);
+    make_label(row, "天气刷新", UI_FONT_CJK, UI_COL_TEXT);
+    s_weather_val = make_label(row, "--", UI_FONT_NUM, UI_COL_SUB);
+}
+
+/* WiFi 行: "WiFi" + 状态点 + 状态文字 */
 static void wifi_row(lv_obj_t *parent)
 {
     lv_obj_t *row = make_setting_row(parent);
@@ -163,8 +251,56 @@ static void wifi_row(lv_obj_t *parent)
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(right, 4, 0);
 
-    make_dot(right, UI_COL_GOOD);
-    make_label(right, "已连接", UI_FONT_CJK, UI_COL_SUB);
+    s_wifi_dot = make_dot(right, UI_COL_DIM);
+    s_wifi_txt = make_label(right, "--", UI_FONT_CJK, UI_COL_SUB);
+}
+
+/* ------------------------- 数据更新 (ui_data -> 界面) ------------------------- */
+void ui_screen_settings_update(const ui_settings_data_t *s)
+{
+    if (s == NULL) return;
+
+    /* ---- 亮度 ---- */
+    if (s_bright_sl != NULL) {
+        s_guard = true;
+        lv_slider_set_value(s_bright_sl, s->brightness, LV_ANIM_OFF);
+        s_guard = false;
+    }
+    if (s_bright_val != NULL) {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d%%", (int)s->brightness);
+        label_set_if_diff(s_bright_val, buf);
+    }
+
+    /* ---- 三个开关 ---- */
+    set_switch_state(s_sw_auto,   s->auto_bright);
+    set_switch_state(s_sw_hour24, s->hour24);
+    set_switch_state(s_sw_mute,   s->mute);
+
+    /* ---- 天气刷新周期 (0 视为未设定) ---- */
+    if (s_weather_val != NULL) {
+        char buf[16];
+        if (s->refresh_min > 0U) snprintf(buf, sizeof(buf), "%u 分钟", (unsigned)s->refresh_min);
+        else                     snprintf(buf, sizeof(buf), "--");
+        label_set_if_diff(s_weather_val, buf);
+    }
+
+    /* ---- WiFi: 圆点 + 文字 ---- */
+    if (s_wifi_dot != NULL) {
+        lv_obj_set_style_bg_color(s_wifi_dot, s->wifi_ok ? UI_COL_GOOD : UI_COL_DIM, 0);
+    }
+    if (s_wifi_txt != NULL) {
+        label_set_if_diff(s_wifi_txt, s->wifi_ok ? "已连接" : "未连接");
+        lv_obj_set_style_text_color(s_wifi_txt, s->wifi_ok ? UI_COL_SUB : UI_COL_DIM, 0);
+    }
+
+    /* ---- 关于行: 版本(固定文字) + IP(由中间层下发, 空则占位) ---- */
+    if (s_about_lbl != NULL) {
+        char buf[48];
+        const char *ip = (s->ip[0] != '\0') ? s->ip : "--";
+        snprintf(buf, sizeof(buf), "版本 v0.1  ·  IP %s", ip);
+        label_set_if_diff(s_about_lbl, buf);
+    }
 }
 
 /* ------------------------- 公开接口 ------------------------- */
@@ -186,7 +322,8 @@ lv_obj_t *ui_screen_settings_create(void)
     lv_obj_set_style_pad_bottom(scr, 0, 0);
     lv_obj_set_style_pad_row(scr, 0, 0);
 
-    build_status(scr);
+    /* 状态栏: 与其他页共用同一组件 (时间/同步由 ui_data 层统一刷新) */
+    ui_status_bar_create(scr, UI_SB_LEFT_TIME);
     make_vspacer(scr, 4);
 
     /* ---------- 双列卡片 ---------- */
@@ -204,9 +341,9 @@ lv_obj_t *ui_screen_settings_create(void)
     lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(left, 7, 0);
 
-    brightness_row(left, 78);
-    switch_row(left, "自动亮度", true);
-    switch_row(left, "24小时制", false);
+    brightness_row(left);
+    switch_row(left, "自动亮度", UI_ACTION_TOGGLE_AUTO_BRIGHT, &s_sw_auto);
+    switch_row(left, "24小时制", UI_ACTION_TOGGLE_HOUR24,      &s_sw_hour24);
 
     /* 右卡: 声音/网络 */
     lv_obj_t *right = make_card(cards_row);
@@ -216,13 +353,13 @@ lv_obj_t *ui_screen_settings_create(void)
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(right, 7, 0);
 
-    switch_row(right, "静音模式", false);
-    switch_row(right, "天气刷新", true);
+    switch_row(right, "静音模式", UI_ACTION_TOGGLE_MUTE, &s_sw_mute);
+    weather_row(right);
     wifi_row(right);
 
     make_vspacer(scr, 10);   /* 版本/IP 与卡片拉开间距(下移) */
     /* ---------- 关于行 ---------- */
-    make_label(scr, "版本 v0.1  ·  IP 192.168.4.1 (占位)", UI_FONT_CJK, UI_COL_DIM);
+    s_about_lbl = make_label(scr, "版本 v0.1  ·  IP --", UI_FONT_CJK, UI_COL_DIM);
     make_vspacer(scr, 6);
 
     /* ---------- 底部旋转提示 ---------- */
@@ -234,5 +371,3 @@ lv_obj_t *ui_screen_settings_create(void)
 
     return scr;
 }
-
-

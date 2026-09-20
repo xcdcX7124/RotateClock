@@ -21,8 +21,17 @@ extern "C" {
 
 lv_obj_t *ui_screen_home_create(void);   /* 创建并返回主界面屏幕对象 */
 
-/* 时间 / 日期 / 周末红 / 节假日倒数 */
+/* 时间 / 日期 / 周末红 / 节假日倒数
+ * 显示制式由 ui_screen_home_set_hour24() 决定:
+ *   24 小时制 -> "HH:MM:SS", 隐藏 AM/PM 标签
+ *   12 小时制 -> "HH:MM:SS" + AM/PM 小标签 (HH 为 1~12)
+ * 时间未就绪前保持占位 "--" */
 void ui_screen_home_update_time(const struct tm *t);
+
+/* 设置 12/24 小时制 (供 ui_data 层在设置变化时下发)
+ *   hour24 : true = 24 小时制, false = 12 小时制
+ * 制式变化时用最近一次时间立即重刷; 时间未就绪时只记录设置。 */
+void ui_screen_home_set_hour24(bool hour24);
 
 /* 天气框 (温度 / 现象 / 体感 / 风) */
 void ui_screen_home_update_weather(const weather_storage_t *wx);

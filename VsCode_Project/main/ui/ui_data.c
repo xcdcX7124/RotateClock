@@ -3,6 +3,10 @@
 #include "ui_screen_home.h"
 #include "ui_screen_weather.h"
 #include "ui_screen_env.h"
+#include "ui_screen_calendar.h"
+#include "ui_screen_timer.h"
+#include "ui_screen_alert.h"
+#include "ui_screen_settings.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -46,6 +50,8 @@ typedef struct {
     bool env;
     bool trend;
     bool settings;
+    bool countdown;
+    bool timer;
 } ui_dirty_t;
 
 static ui_dirty_t s_dirty;
@@ -60,6 +66,9 @@ static temp_sensor_data_t       s_env;
 static ui_trend_point_t         s_trend[UI_TREND_MAX];
 static uint8_t                  s_trend_n;
 static ui_settings_data_t       s_settings;
+static ui_countdown_t           s_countdown[UI_COUNTDOWN_MAX];
+static ui_timer_data_t          s_timer_data;
+static bool                     s_timer_valid;   /* 收到过 timer 数据才允许刷新 */
 
 /* LVGL 任务独占的临时拷贝 (锁外使用) */
 static struct tm                s_tmp_time;
@@ -68,6 +77,8 @@ static weather_storage_t        s_tmp_weather;
 static weather_daily_forecast_t s_tmp_forecast;
 static weather_alert_storage_t  s_tmp_alert;
 static temp_sensor_data_t       s_tmp_env;
+static ui_timer_data_t          s_tmp_timer;
+static ui_settings_data_t       s_tmp_settings;
 
 /* ------------------------- ② 事件队列 (中间层 -> UI) ------------------------- */
 static ui_event_t s_evq[UI_EVENT_QUEUE_LEN];
@@ -122,6 +133,13 @@ void ui_data_init(void)
 
     s_sync        = UI_SYNC_NONE;
     s_dirty.sync  = true;              /* 开机先显示"未同步" */
+
+    /* 设置快照初值: 取代码中既有事实, 而非臆造 ——
+     *   亮度 50   : Brightness_Ctrl_Init() 的 LEDC 初始占空比 512/1024 = 50%
+     *   24 小时制 : 与下方镜像 s_uistate.hour24 的既有默认保持同一取值, 避免两处互相矛盾
+     * 其余字段留给中间层投递 (refresh_min=0 / ip 为空时界面显示占位 "--") */
+    s_settings.brightness = 50U;
+    s_settings.hour24     = true;
     s_uistate_ver = 1U;
 }
 
@@ -225,6 +243,91 @@ void ui_data_post_settings(const ui_settings_data_t *s)
     s_settings = *s;
     str_guard(s_settings.ip, sizeof(s_settings.ip));
     s_dirty.settings = true;
+    s_dirty.countdown = true;
+    s_dirty.timer     = true;
+    UNLOCK(s_lock_data);
+}
+
+void ui_data_set_countdown(const ui_countdown_t items[UI_COUNTDOWN_MAX])
+{
+    if (items == NULL) return;                     /* NULL => 本次不更新 */
+
+    /* 先在锁外做规范化 (纯计算, 不碰共享数据), 再一次性拷入 */
+    ui_countdown_t clean[UI_COUNTDOWN_MAX];
+    for (uint8_t i = 0; i < UI_COUNTDOWN_MAX; i++) {
+        clean[i] = items[i];
+
+        /* 强制名称以 '\0' 结尾, 防止调用方给未终止的定长数组 */
+        clean[i].label[UI_COUNTDOWN_LABEL_LEN - 1U] = '\0';
+
+        /* 模式取值越界时归为"每年重复", 避免 UI 侧再去判断 */
+        if (clean[i].repeat != UI_CD_REPEAT_MONTHLY) {
+            clean[i].repeat = UI_CD_REPEAT_YEARLY;
+        }
+
+        /* 日期合法性校验, 越界视为无效项 (调用方无需预先校验) */
+        if (clean[i].day < 1U || clean[i].day > 31U) {
+            clean[i].valid = false;
+        } else if (clean[i].repeat == UI_CD_REPEAT_YEARLY) {
+            if (clean[i].month < 1U || clean[i].month > 12U) {
+                clean[i].valid = false;
+            }
+        }
+    }
+
+    LOCK(s_lock_data);
+    memcpy(s_countdown, clean, sizeof(s_countdown));
+    s_dirty.countdown = true;
+    s_dirty.timer     = true;
+    UNLOCK(s_lock_data);
+}
+
+void ui_data_get_countdown(ui_countdown_t out[UI_COUNTDOWN_MAX])
+{
+    if (out == NULL) return;
+    LOCK(s_lock_data);
+    memcpy(out, s_countdown, sizeof(s_countdown));
+    UNLOCK(s_lock_data);
+}
+
+void ui_data_set_timer(const ui_timer_data_t *data)
+{
+    if (data == NULL) return;                     /* NULL => 本次不更新 */
+
+    /* 锁外规范化 (纯计算), 再整份拷入 */
+    ui_timer_data_t clean = *data;
+
+    /* 闹钟: 时刻越界 -> 该行无效; 重复掩码只保留低 7 位 */
+    for (uint8_t i = 0; i < UI_ALARM_MAX; i++) {
+        if (clean.alarms[i].hour > 23U || clean.alarms[i].minute > 59U) {
+            clean.alarms[i].valid = false;
+        }
+        clean.alarms[i].repeat &= (uint8_t)UI_ALARM_REP_ALL;
+    }
+
+    /* 番茄钟: 未设定时长时回退到默认值 (工作 25 分 / 休息 5 分),
+     * 避免界面拿 0 去算比例或做预填 */
+    if (clean.pomo_work_s == 0U) clean.pomo_work_s = 25U * 60U;
+    if (clean.pomo_rest_s == 0U) clean.pomo_rest_s =  5U * 60U;
+
+    /* 番茄钟: 段号/总段数做下限保护, 避免界面出现"第 0 / 0 轮" */
+    if (clean.pomo_rounds == 0U) clean.pomo_rounds = UI_TIMER_ROUNDS;
+    if (clean.pomo_rounds > UI_TIMER_ROUNDS) clean.pomo_rounds = UI_TIMER_ROUNDS;
+    if (clean.pomo_round == 0U) clean.pomo_round = 1U;
+    if (clean.pomo_round > clean.pomo_rounds) clean.pomo_round = clean.pomo_rounds;
+
+    LOCK(s_lock_data);
+    s_timer_data  = clean;
+    s_timer_valid = true;
+    s_dirty.timer = true;
+    UNLOCK(s_lock_data);
+}
+
+void ui_data_get_timer(ui_timer_data_t *out)
+{
+    if (out == NULL) return;
+    LOCK(s_lock_data);
+    *out = s_timer_data;
     UNLOCK(s_lock_data);
 }
 
@@ -373,6 +476,7 @@ void ui_data_ui_set_settings(uint8_t brightness, bool auto_bright, bool hour24, 
 }
 
 void ui_data_ui_set_timer(uint8_t mode, uint32_t countdown_left_s, bool countdown_running,
+                          uint32_t pomo_work_s, uint32_t pomo_rest_s, uint8_t pomo_rounds,
                           uint8_t pomo_phase, uint8_t pomo_round, uint32_t pomo_left_s,
                           bool pomo_running)
 {
@@ -380,6 +484,9 @@ void ui_data_ui_set_timer(uint8_t mode, uint32_t countdown_left_s, bool countdow
     s_uistate.timer_mode        = mode;
     s_uistate.countdown_left_s  = countdown_left_s;
     s_uistate.countdown_running = countdown_running;
+    s_uistate.pomo_work_s       = pomo_work_s;
+    s_uistate.pomo_rest_s       = pomo_rest_s;
+    s_uistate.pomo_rounds       = pomo_rounds;
     s_uistate.pomo_phase        = pomo_phase;
     s_uistate.pomo_round        = pomo_round;
     s_uistate.pomo_left_s       = pomo_left_s;
@@ -402,6 +509,8 @@ void ui_data_refresh_all(void)
     s_dirty.env      = true;
     s_dirty.trend    = true;
     s_dirty.settings = true;
+    s_dirty.countdown = true;
+    s_dirty.timer     = true;
     UNLOCK(s_lock_data);
 }
 
@@ -416,12 +525,15 @@ uint8_t ui_data_get_trend(ui_trend_point_t *out, uint8_t max)
     UNLOCK(s_lock_data);
     return n;
 }
+
+
 /* -------------------------------------------------------------------------
  * 主循环应用: 消费脏标记刷新界面 + 分发事件 (仅 LVGL 任务调用)
  * ------------------------------------------------------------------------- */
 void ui_data_apply(void)
 {
-    bool d_time, d_sync, d_weather, d_forecast, d_alert, d_env, d_trend, d_settings;
+    bool d_time, d_sync, d_weather, d_forecast, d_alert, d_env, d_trend, d_settings, d_countdown, d_timer;
+    bool timer_valid = false;
     bool t_valid = false;
 
     /* ---------- ① 锁内: 取快照到临时拷贝, 同时清脏标记 ----------
@@ -436,6 +548,8 @@ void ui_data_apply(void)
     d_env      = s_dirty.env;
     d_trend    = s_dirty.trend;
     d_settings = s_dirty.settings;
+    d_countdown = s_dirty.countdown;
+    d_timer     = s_dirty.timer;
 
     if (d_time)     { s_tmp_time     = s_time;         t_valid = s_time_valid; s_dirty.time = false; }
     if (d_sync)     { s_tmp_sync     = s_sync;         s_dirty.sync     = false; }
@@ -444,7 +558,9 @@ void ui_data_apply(void)
     if (d_alert)    { s_tmp_alert    = s_alert;        s_dirty.alert    = false; }
     if (d_env)      { s_tmp_env      = s_env;          s_dirty.env      = false; }
     if (d_trend)    { s_dirty.trend = false; }
-    if (d_settings) { s_dirty.settings = false; }
+    if (d_settings) { s_tmp_settings = s_settings;  s_dirty.settings = false; }
+    if (d_countdown) { s_dirty.countdown = false; }
+    if (d_timer)     { s_tmp_timer = s_timer_data; timer_valid = s_timer_valid; s_dirty.timer = false; }
     UNLOCK(s_lock_data);
 
     /* ---------- ② 锁外: 应用到界面 (lv_* 只在此处出现) ----------
@@ -455,11 +571,20 @@ void ui_data_apply(void)
     /* 状态栏 (所有已注册实例)。时间未就绪时跳过, 保留初始占位 "--" */
     if (d_time && t_valid) ui_status_bar_set_time(&s_tmp_time);
     if (d_sync)            ui_status_bar_set_sync(s_tmp_sync);
+    /* 12/24 小时制: 状态栏是公共组件, 不受当前页影响, 故在此统一下发 */
+    if (d_settings)        ui_status_bar_set_hour24(s_tmp_settings.hour24);
 
-    /* 设置叠加层不刷页面数据 (其控件不在本层), 返回后由 refresh_all 补刷 */
-    if (!s_cur_in_settings) {
+    /* 设置页是叠加层 (不属于 4 个物理面): 显示设置页时只刷设置页, 否则刷当前页。
+     * 切页 / 进出设置时 ui_manager 会调 refresh_all() 重新置位脏标记。 */
+    if (s_cur_in_settings) {
+        /* ---------- 设置页 (叠加层) ----------
+         * 设置页的显示值全部来自设置快照, 故只在收到新设置时刷新一次 */
+        if (d_settings) ui_screen_settings_update(&s_tmp_settings);
+    } else {
         switch (s_cur_page) {
         case 0: /* ---------- 主页 ---------- */
+            /* 12/24 制式须先于时间刷新下发: 切制式时它会用缓存时间自刷一次 */
+            if (d_settings) ui_screen_home_set_hour24(s_tmp_settings.hour24);
             if (d_time && t_valid) ui_screen_home_update_time(&s_tmp_time);
             if (d_weather) {
                 ui_status_bar_set_city(s_tmp_weather.is_valid ? s_tmp_weather.city : NULL);
@@ -486,7 +611,16 @@ void ui_data_apply(void)
             }
             break;
 
-        case 3: /* TODO(接入): 日历页 (d_time) */
+        case 3: /* ---------- 日历页 (+ 其子页"计时") ----------
+                 * 倒数卡依赖"当天日期"算天数, 故 countdown 变化时也需重算;
+                 * 计时页的闹钟"还有多久"同样依赖当前时间, 故一并纳入条件 */
+            if ((d_time || d_countdown) && t_valid) {
+                ui_screen_calendar_update(&s_tmp_time);
+            }
+            if ((d_timer || (d_time && t_valid))) {
+                ui_screen_timer_update(timer_valid ? &s_tmp_timer : NULL,
+                                       t_valid ? &s_tmp_time : NULL);
+            }
             break;
 
         default:
@@ -494,12 +628,52 @@ void ui_data_apply(void)
         }
     }
 
-    /* ---------- ③ 事件分发 ---------- */
+    /* ---------- ③ 事件分发 (中间层事件 -> 提示弹窗) ----------
+     * 响铃类事件用全屏提示层弹出; 用户点按钮后, 提示层会沿 action 通道
+     * 把 UI_ACTION_ALARM_STOP / _SNOOZE / COUNTDOWN_DISMISS / POMO_DISMISS
+     * 回传给中间层, 由中间层决定何时停蜂鸣器。 */
     ui_event_t ev;
     while (evq_pop(&ev)) {
-        /* TODO(后续接入): 各页面对事件做界面响应 (闹钟响铃弹窗/倒计时结束提示等)。
-         * 骨架阶段先打印, 便于中间层联调时确认事件已送达 LVGL 侧。 */
-        ESP_LOGI(TAG, "event=%d args=(%d,%d,%d)",
-                 (int)ev.type, (int)ev.arg0, (int)ev.arg1, (int)ev.arg2);
+        switch (ev.type) {
+
+        case UI_EVENT_ALARM_RING: {
+            /* arg0 = 闹钟索引。时间/重复方式的文案规则与卡片列表一致,
+             * 故直接向计时页索取 (它内部复用同一个格式化函数)。 */
+            char time_text[16];
+            char sub_text[32];
+            ui_screen_timer_format_alarm_prompt(ev.arg0,
+                                               time_text, sizeof(time_text),
+                                               sub_text,  sizeof(sub_text));
+            /* 贪睡分钟用事件 arg1 (中间层可指定), <=0 时提示层用默认值 */
+            ui_alert_show_alarm(time_text, sub_text, ev.arg0, ev.arg1);
+            break;
+        }
+
+        case UI_EVENT_COUNTDOWN_END: {
+            /* 倒计时到点: 大字固定显示 00 : 00 (剩余时间已归零) */
+            ui_alert_show_countdown("00 : 00", "时间到");
+            break;
+        }
+
+        case UI_EVENT_POMO_PHASE: {
+            /* arg0 = 0 进入工作 / 1 进入休息; arg1 = 轮次 */
+            const char *sub = (ev.arg0 == 0) ? "继续专注" : "开始休息";
+            ui_alert_show_pomo_phase(NULL, sub);
+            break;
+        }
+
+        case UI_EVENT_POMO_END: {
+            ui_timer_data_t cur;
+            ui_data_get_timer(&cur);
+            ui_alert_show_pomo_done(cur.pomo_done, NULL);
+            break;
+        }
+
+        default:
+            /* 其余事件暂无界面动作, 保留日志便于联调 */
+            ESP_LOGI(TAG, "event=%d args=(%d,%d,%d)",
+                     (int)ev.type, (int)ev.arg0, (int)ev.arg1, (int)ev.arg2);
+            break;
+        }
     }
 }

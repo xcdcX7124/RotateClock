@@ -22,6 +22,11 @@ typedef struct {
 static sb_inst_t s_sb[UI_STATUS_BAR_MAX];
 static uint8_t   s_sb_n = 0;
 
+/* 12/24 小时制 (由 ui_data 层下发; 默认 24 小时制, 与 ui_data.c 初值一致) */
+static bool      s_hour24      = true;
+static struct tm s_last_time;             /* 最近一次时间, 供切换制式时重刷 */
+static bool      s_has_time    = false;
+
 /* ------------------------- 小工具 ------------------------- */
 static lv_obj_t *make_container(lv_obj_t *parent)
 {
@@ -116,17 +121,42 @@ void ui_status_bar_set_sync_visible(lv_obj_t *bar, bool visible)
     }
 }
 
+/* 按 24/12 小时制格式化时间
+ *   24 小时制 -> "HH:MM:SS"          (如 21:47:08)
+ *   12 小时制 -> "H:MM:SS AM" / "PM" (如 9:47:08 PM)
+ * 12 小时制的换算是标准 24->12: 0 点 = 12 AM, 12 点 = 12 PM,
+ * 其余 13~23 点减去 12。小时不补前导零(12 小时制惯例)。 */
+static void fmt_time(char *buf, size_t n, const struct tm *t)
+{
+    if (s_hour24) {
+        snprintf(buf, n, "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+    } else {
+        int h12 = t->tm_hour % 12;
+        if (h12 == 0) h12 = 12;                  /* 0 点 -> 12 AM */
+        const char *ap = (t->tm_hour < 12) ? "AM" : "PM";
+        snprintf(buf, n, "%d:%02d:%02d %s", h12, t->tm_min, t->tm_sec, ap);
+    }
+}
+
 void ui_status_bar_set_time(const struct tm *t)
 {
     if (t == NULL) return;
-    char buf[40];   /* 需容纳 12:34:56 全组合的最坏输出(35 字节) */
-    /* 用 C 的 snprintf: LVGL 自带 lv_snprintf 未启用浮点, 虽此处为整数,
-     * 但统一走 C 库可避免 fmt 差异 */
-    snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t->tm_hour, t->tm_min, t->tm_sec);
+    s_last_time = *t;        /* 缓存: 切换制式时据此重刷 */
+    s_has_time  = true;
+
+    char buf[40];   /* 需容纳 "12:34:56 PM" 等最坏输出 */
+    fmt_time(buf, sizeof(buf), t);
     for (uint8_t i = 0; i < s_sb_n; i++) {
         if (!s_sb[i].used || s_sb[i].left_mode != UI_SB_LEFT_TIME) continue;
         label_set_if_diff(s_sb[i].lbl_left, buf);
     }
+}
+
+void ui_status_bar_set_hour24(bool hour24)
+{
+    if (s_hour24 == hour24) return;
+    s_hour24 = hour24;
+    if (s_has_time) ui_status_bar_set_time(&s_last_time);   /* 立即按新制式重刷 */
 }
 
 void ui_status_bar_set_city(const char *city)

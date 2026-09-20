@@ -36,8 +36,19 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent, ui_sb_left_t left_mode);
 /* 设置同步状态部分是否显示 (默认显示) */
 void ui_status_bar_set_sync_visible(lv_obj_t *bar, bool visible);
 
-/* 更新"时间型"实例 (UI_SB_LEFT_TIME) */
+/* 更新"时间型"实例 (UI_SB_LEFT_TIME)
+ *   t : 本地时间
+ * 显示制式由 ui_status_bar_set_hour24() 决定:
+ *   24 小时制 -> "HH:MM:SS" (如 21:47:08)
+ *   12 小时制 -> "H:MM:SS AM/PM" (如 9:47:08 PM)
+ * 时间未就绪前保持占位 "--" */
 void ui_status_bar_set_time(const struct tm *t);
+
+/* 设置 12/24 小时制 (供 ui_data 层在设置变化时下发)
+ *   hour24 : true = 24 小时制, false = 12 小时制
+ * 只影响"时间型"实例的文本格式, 不改动数值本身。
+ * 内部会立即用最近一次的时间重刷一次, 无需调用方再传 struct tm。 */
+void ui_status_bar_set_hour24(bool hour24);
 
 /* 更新"城市型"实例 (UI_SB_LEFT_CITY), NULL/空 => "--" */
 void ui_status_bar_set_city(const char *city);
