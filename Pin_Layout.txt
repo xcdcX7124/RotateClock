@@ -1,0 +1,27 @@
+温湿度传感器  SDA  IO8
+	     SCL  IO9
+
+环境光传感器  SDA  IO8
+	     SCL  IO9
+	ADDR   GND
+
+蜂鸣器  IO40
+
+四向倾倒开关   IO14  IO15  IO16  IO17
+
+显示屏 CS IO45
+RESET  IO21
+DC  IO47
+MOSI  IO11
+SCK  IO12
+LED  IO39
+MISO  IO13
+
+触控  T_CLK  IO12
+T_CS  IO38
+T_DIN  IO11
+T_DO  IO13
+T_IRQ  NC
+
+蓝牙模块   TXD   IO4
+	RXD   IO5
