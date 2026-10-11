@@ -504,10 +504,13 @@ void ui_screen_env_update(const temp_sensor_data_t *env, const weather_storage_t
                 (v) = _tmp;                                    \
             } while (0)
 
-        /* ---- ④ 全部格先清空, 再按采样时刻落格 (保证缺采样的时段留空) ---- */
+        /* ---- ④ 先算出两条曲线每个格位的取值 (只算, 先不动控件) ----
+         * 空档格统一 LV_CHART_POINT_NONE, 保证缺采样的时段留空 */
+        lv_coord_t val_t[ENV_TREND_N];
+        lv_coord_t val_h[ENV_TREND_N];
         for (uint8_t i = 0; i < ENV_TREND_N; i++) {
-            lv_chart_set_value_by_id(s_chart, s_ser_temp, i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(s_chart, s_ser_hum,  i, LV_CHART_POINT_NONE);
+            val_t[i] = LV_CHART_POINT_NONE;
+            val_h[i] = LV_CHART_POINT_NONE;
         }
 
         uint8_t filled = 0;                 /* 已落格的历史点数 (供刻度用) */
@@ -523,11 +526,42 @@ void ui_screen_env_update(const temp_sensor_data_t *env, const weather_storage_t
             float hv = pts[i].hum;
             ENV_NORM(tv, t0, t_span);
             ENV_NORM(hv, h0, h_span);
-            lv_chart_set_value_by_id(s_chart, s_ser_temp, slot, (lv_coord_t)(tv + 0.5f));
-            lv_chart_set_value_by_id(s_chart, s_ser_hum,  slot, (lv_coord_t)(hv + 0.5f));
+            val_t[slot] = (lv_coord_t)(tv + 0.5f);
+            val_h[slot] = (lv_coord_t)(hv + 0.5f);
 
             filled++;
             if (left_slot < 0 || slot < (uint8_t)left_slot) left_slot = (int8_t)slot;
+        }
+
+        /* ---- ⑤ 取值与上次一致就整块跳过, 只有真变了才写控件 + 重绘 ----
+         * 趋势数据由中间层每小时才更新一次 (info_push.c: Last_Hour 判据),
+         * 而本函数被 500ms 的环境数据节奏调用。此前每次都"清空 48 格 + 重填
+         * + lv_chart_refresh()", 而 lv_chart_refresh() 就是
+         * lv_obj_invalidate(chart) 整块失效 (约 30k px / 30ms), 于是在环境页
+         * 停留时每 0.5s 固定卡一下。这里比对"归一化后的格位取值", 相同即跳过。 */
+        static lv_coord_t last_t[ENV_TREND_N];
+        static lv_coord_t last_h[ENV_TREND_N];
+        static bool       last_valid = false;
+
+        bool chart_same = last_valid;
+        if (chart_same) {
+            for (uint8_t i = 0; i < ENV_TREND_N; i++) {
+                if (val_t[i] != last_t[i] || val_h[i] != last_h[i]) {
+                    chart_same = false;
+                    break;
+                }
+            }
+        }
+
+        if (!chart_same) {
+            for (uint8_t i = 0; i < ENV_TREND_N; i++) {
+                lv_chart_set_value_by_id(s_chart, s_ser_temp, i, val_t[i]);
+                lv_chart_set_value_by_id(s_chart, s_ser_hum,  i, val_h[i]);
+                last_t[i] = val_t[i];
+                last_h[i] = val_h[i];
+            }
+            last_valid = true;
+            lv_chart_refresh(s_chart);
         }
 
         #undef ENV_SLOT_OF
@@ -577,7 +611,5 @@ void ui_screen_env_update(const temp_sensor_data_t *env, const weather_storage_t
                 }
             }
         }
-
-        lv_chart_refresh(s_chart);
     }
 }
