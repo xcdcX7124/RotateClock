@@ -20,7 +20,7 @@
   <img src="image/主页面.png" width="640" alt="主页界面：时间、日期、室内温湿度气压、明日预报">
 </p>
 
-<p align="center"><sub>正面 / 背面 / 主页（屏幕左上为 LVGL 自带的内存与帧率监视器，正式版可关闭）</sub></p>
+<p align="center"><sub>正面 / 背面 / 主页（屏幕下方为 LVGL 自带的内存与帧率监视器，可选择关闭）</sub></p>
 
 ## 功能
 
