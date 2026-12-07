@@ -9,14 +9,18 @@
 
 一块 2.4 英寸屏装在立方体侧面上。内部的四向滚珠开关读出当前朝向，翻面即切页：
 4 个物理面（主页 / 天气 / 环境 / 日历）+ 1 个设置叠加层，切页时画面按实际旋转方向
-做「转面揭示」过渡
+做「转面揭示」过渡。
 
-<!-- TODO: 实物照片（四个面各一张）+ 主页截图。图片放入 docs/images/ 后取消下面注释即可 -->
-<!--
 <p align="center">
-  <img src="docs/images/preview.jpg" alt="RotateClock 实物" width="480">
+  <img src="image/正面.jpg" width="300" alt="正面：2.4 英寸 SPI 屏装在红色主板上">
+  <img src="image/背面.jpg" width="300" alt="背面：ESP32-S3 开发板与传感器模块">
 </p>
--->
+
+<p align="center">
+  <img src="image/主页面.png" width="640" alt="主页界面：时间、日期、室内温湿度气压、明日预报">
+</p>
+
+<p align="center"><sub>正面 / 背面 / 主页（屏幕左上为 LVGL 自带的内存与帧率监视器，正式版可关闭）</sub></p>
 
 ## 功能
 
@@ -69,6 +73,7 @@
 | `VsCode_Project/` | ESP-IDF 工程（固件源码） |
 | `Gerber/` | PCB 打样文件 |
 | `Pin_Layout.txt` | 引脚分配表 |
+| `image/` | 实物与界面照片（README 引用） |
 
 ## 软件结构
 
