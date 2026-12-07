@@ -45,8 +45,8 @@ void WIFI_STA_Init(void){
 
     wifi_config_t STA_Cfg={
         .sta={
-                .ssid="moto X40",
-                .password="1122334455",
+                .ssid="YOUR_WIFI_SSID",          // 占位符, 请填入自己的 2.4GHz 热点名称
+                .password="YOUR_WIFI_PASSWORD",  // 占位符, 请填入自己的热点密码
         }
     };
     esp_wifi_set_config(WIFI_IF_STA,&STA_Cfg);  //配置STA模块

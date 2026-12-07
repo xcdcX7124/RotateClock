@@ -34,8 +34,8 @@ TaskHandle_t Brightness_Ctrl_Handler;
 TaskHandle_t Buzzer_Alarm_Handler;
 
 weather_config_t Weather_config = {
-        .api_key = "d0c616d3efbc44ac9b5c9b45a22058b2",  //配置和风天气的API KEY
-        .api_host = "kg6aq28y79.re.qweatherapi.com",    // 和风天气需要配置host
+        .api_key = "YOUR_QWEATHER_API_KEY",            //配置和风天气的API KEY (占位符, 请填入自己的 Key)
+        .api_host = "YOUR_QWEATHER_API_HOST",          // 和风天气需要配置host (如 xxxxx.re.qweatherapi.com)
         .city = NULL, // city为NULL自动根据IP地址获取位置,
         .type = WEATHER_HEFENG
     };
